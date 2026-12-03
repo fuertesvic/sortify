@@ -3,7 +3,7 @@
  --- WORK IN PROGRESS --- 
 
 Desktop app used to manage, sort and classify locally stored images.
-It works with PNG images only currently, and it reads Metadata in [PngInfo](https://pillow.readthedocs.io/en/stable/_modules/PIL/PngImagePlugin.html) Plugin from Pillow
+It works with PNG and JPG images. Tags are stored in the image's own metadata: a `keywords` text chunk for PNG ([PngInfo](https://pillow.readthedocs.io/en/stable/_modules/PIL/PngImagePlugin.html) from Pillow) and the EXIF `UserComment` field for JPG (`piexif`).
 
 It has a GUI which allows the user to:  
 
@@ -23,7 +23,7 @@ The user can define tags and add then to img metadata and then perform actions s
  
 - [x] Code a basic metadata input/read, logic functionality and GUI implementation (done - 27th feb '25)
 - [x] Allow the user to remove a single tag within an image (done - 6th march)  
-- [ ] Improve visual GUI -- Stop using TkInter and migrate to PyQt
+- [x] Improve visual GUI -- Stop using TkInter and migrate to PyQt (done - 3rd dec '26)
 - [ ] Implement searching for images with multiple matching tags
 - [ ] Allow to the user to work within multiple folders at once & creating new folders based on tags  
 - [ ] Improve performance within a large dataset  
@@ -36,16 +36,16 @@ The user can define tags and add then to img metadata and then perform actions s
  - [x] Make the actual changes in the image metadata
  - [x] Allow multiple image formats (currently: 'PNG' and 'JPG')
  - [x] Implement multiple tags per image
- - [ ] Implement image with specific tag search
- - [ ] Implement Individual tag Deletion
- - [ ] Make a "Select All" Button
- i'll switch to main branch again when all of this is working
+ - [x] Implement image with specific tag search
+ - [x] Implement Individual tag Deletion
+ - [x] Make a "Select All" Button
+ Merged into main (3rd dec '26)
 
 
 # Steps to reproduce with example dataset  
 
 Pokemon images in [this Kaggle dataset](https://www.kaggle.com/datasets/kvpratama/pokemon-images-dataset/data)  
-1) Install requirements (Kaggle, Pillow):  
+1) Install requirements (Kaggle, Pillow, piexif, PyQt6):  
 
 	pip install -r requirements.txt
 
@@ -61,3 +61,7 @@ Pokemon images in [this Kaggle dataset](https://www.kaggle.com/datasets/kvpratam
 
 3) Sample dataset-- Get the first 100 images and discard the rest.  
     ./sample_dataset.sh
+
+4) Run the app:  
+
+	python main.py
