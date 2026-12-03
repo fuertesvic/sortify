@@ -102,18 +102,20 @@ def write_tags(path, tags, fmt=None):
 
 def add_tags(path, new_tags):
     """Adds tags to an image, skipping ones it already has. Returns the resulting tag list."""
-    fmt, tags = read_image(path)
-    tags += [tag for tag in new_tags if tag not in tags]
-    write_tags(path, tags, fmt)
+    fmt, old_tags = read_image(path)
+    tags = old_tags + [tag for tag in new_tags if tag not in old_tags]
+    if tags != old_tags:  # Nothing new: leave the file untouched
+        write_tags(path, tags, fmt)
     return tags
 
 
 def remove_tags(path, tags_to_remove=None):
     """Removes the given tags from an image, or all of them if none are given. Returns the resulting tag list."""
-    fmt, tags = read_image(path)
+    fmt, old_tags = read_image(path)
     if tags_to_remove is None:
         tags = []
     else:
-        tags = [tag for tag in tags if tag not in tags_to_remove]
-    write_tags(path, tags, fmt)
+        tags = [tag for tag in old_tags if tag not in tags_to_remove]
+    if tags != old_tags:  # Nothing to remove: leave the file untouched
+        write_tags(path, tags, fmt)
     return tags
