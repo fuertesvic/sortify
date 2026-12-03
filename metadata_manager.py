@@ -14,13 +14,39 @@ PNG_KEY = "keywords"
 SUPPORTED_FORMATS = {"PNG", "JPEG"}
 
 
+def read_image(path):
+    """Opens the file once and returns (format, tags).
+    format is "PNG" or "JPEG" (from the file contents), or None if it isn't one of those."""
+    try:
+        with Image.open(path) as img:  # Only reads the header + metadata, not the pixels
+            if img.format == "PNG":
+                # write_tags puts our chunk before the pixel data, so Pillow already has it
+                # in img.info. (img.text would decode the whole image to look past the pixels.)
+                return "PNG", parse_tags(img.info.get(PNG_KEY))
+            if img.format == "JPEG":
+                return "JPEG", _jpeg_tags(img.info.get("exif"))
+    except (UnidentifiedImageError, OSError):
+        pass
+    return None, []
+
+
+def _jpeg_tags(exif_bytes):
+    """Reads our tags from the EXIF block Pillow already loaded (no second file read)."""
+    if not exif_bytes:
+        return []
+    raw = piexif.load(exif_bytes).get("Exif", {}).get(piexif.ExifIFD.UserComment)
+    if not raw:
+        return []
+    try:
+        # Standard UserComment, prefixed with its charset (ASCII/UNICODE/JIS)
+        return parse_tags(piexif.helper.UserComment.load(raw))
+    except ValueError:
+        return []  # Not written by this app's current format: treat as untagged
+
+
 def image_format(path):
     """Returns "PNG" or "JPEG" based on the file contents, or None if it isn't one of those."""
-    try:
-        with Image.open(path) as img:  # Only reads the header
-            return img.format if img.format in SUPPORTED_FORMATS else None
-    except (UnidentifiedImageError, OSError):
-        return None
+    return read_image(path)[0]
 
 
 def is_supported_image(path):
@@ -40,29 +66,13 @@ def parse_tags(text):
 
 def read_tags(path):
     """Returns the list of tags stored in the metadata of a PNG/JPG image ([] if none or unsupported)."""
-    fmt = image_format(path)
-
-    if fmt == "PNG":
-        with Image.open(path) as img:
-            return parse_tags(getattr(img, "text", {}).get(PNG_KEY))
-
-    if fmt == "JPEG":
-        exif = piexif.load(path)
-        raw = exif.get("Exif", {}).get(piexif.ExifIFD.UserComment)
-        if not raw:
-            return []
-        try:
-            # Standard UserComment, prefixed with its charset (ASCII/UNICODE/JIS)
-            return parse_tags(piexif.helper.UserComment.load(raw))
-        except ValueError:
-            return []  # Not written by this app's current format: treat as untagged
-
-    return []
+    return read_image(path)[1]
 
 
-def write_tags(path, tags):
-    """Replaces the tags of a PNG/JPG image with the given list (an empty list clears them)."""
-    fmt = image_format(path)
+def write_tags(path, tags, fmt=None):
+    """Replaces the tags of a PNG/JPG image with the given list (an empty list clears them).
+    Pass fmt if it is already known, to avoid reopening the file to detect it."""
+    fmt = fmt or image_format(path)
     value = ",".join(tags)
 
     if fmt == "PNG":
@@ -92,17 +102,18 @@ def write_tags(path, tags):
 
 def add_tags(path, new_tags):
     """Adds tags to an image, skipping ones it already has. Returns the resulting tag list."""
-    tags = read_tags(path)
+    fmt, tags = read_image(path)
     tags += [tag for tag in new_tags if tag not in tags]
-    write_tags(path, tags)
+    write_tags(path, tags, fmt)
     return tags
 
 
 def remove_tags(path, tags_to_remove=None):
     """Removes the given tags from an image, or all of them if none are given. Returns the resulting tag list."""
+    fmt, tags = read_image(path)
     if tags_to_remove is None:
         tags = []
     else:
-        tags = [tag for tag in read_tags(path) if tag not in tags_to_remove]
-    write_tags(path, tags)
+        tags = [tag for tag in tags if tag not in tags_to_remove]
+    write_tags(path, tags, fmt)
     return tags

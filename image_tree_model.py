@@ -6,7 +6,7 @@ import time
 
 from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt
 
-from metadata_manager import is_supported_image, read_tags
+from metadata_manager import read_image
 
 COLUMNS = ("Fitxer", "Mida (bytes)", "Darrera modificació", "Etiquetes")
 
@@ -53,18 +53,20 @@ class ImageTreeModel(QAbstractTableModel):
         self.folder = folder
         self.search = search
         self.images = []
-        for name in sorted(os.listdir(folder)):
-            path = os.path.join(folder, name)
-            if not (os.path.isfile(path) and is_supported_image(path)):
-                continue
+        # scandir gives size/mtime with the listing (free on Windows), no extra call per file
+        with os.scandir(folder) as entries:
+            files = sorted((e for e in entries if e.is_file()), key=lambda e: e.name)
+        for entry in files:
             try:
-                tags = read_tags(path)
+                fmt, tags = read_image(entry.path)  # The only time the file is opened
             except Exception:
                 continue  # Corrupt/unreadable image: skip it rather than crash
+            if fmt is None:
+                continue
             if search and not self._has_tag(tags, search):
                 continue
-            stat = os.stat(path)
-            self.images.append({"name": name, "size": stat.st_size, "mtime": stat.st_mtime, "tags": tags})
+            stat = entry.stat()
+            self.images.append({"name": entry.name, "size": stat.st_size, "mtime": stat.st_mtime, "tags": tags})
         self.endResetModel()
 
     # --- Helpers -------------------------------------------------------------
