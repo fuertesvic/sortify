@@ -1,0 +1,106 @@
+# Background jobs, so the window keeps responding while files are read or written.
+# Each job is a QThread whose run() does only file work (no widgets, no model):
+# results go back to the main thread through signals, which Qt queues automatically.
+# A job stops between files when cancelled, never in the middle of a write.
+import os
+import threading
+import time
+
+from PyQt6.QtCore import QThread, pyqtSignal
+
+from metadata_manager import read_image
+
+BATCH_SIZE = 200        # Send scanned rows to the window every 200 files...
+BATCH_INTERVAL = 0.1    # ...or every 0.1 s, whichever comes first
+
+
+def has_tag(tags, tag):
+    """True if tag is in tags, ignoring case and surrounding spaces."""
+    tag = tag.strip().lower()
+    return any(t.lower() == tag for t in tags)
+
+
+class Job(QThread):
+    progress = pyqtSignal(int, int)     # done, total
+
+    def __init__(self):
+        super().__init__()
+        self._cancelled = threading.Event()
+
+    def cancel(self):
+        self._cancelled.set()
+
+    def is_cancelled(self):
+        return self._cancelled.is_set()
+
+
+class ScanJob(Job):
+    """Reads every supported image in a folder. If search is given, keeps only the
+    images that have that tag. Rows are sent in batches through rows_ready."""
+    rows_ready = pyqtSignal(list)       # [{"name", "size", "mtime", "tags"}, ...]
+
+    def __init__(self, folder, search=None):
+        super().__init__()
+        self.folder = folder
+        self.search = search
+        self.error = None               # Set if the folder itself can't be read
+
+    def run(self):
+        try:
+            # scandir gives size/mtime with the listing (free on Windows), no extra call per file
+            with os.scandir(self.folder) as entries:
+                files = sorted((e for e in entries if e.is_file()), key=lambda e: e.name)
+        except OSError as e:
+            self.error = e
+            return
+
+        total = len(files)
+        batch, last_emit = [], time.monotonic()
+        for done, entry in enumerate(files, 1):
+            if self.is_cancelled():
+                break
+            try:
+                fmt, tags = read_image(entry.path)  # The only time the file is opened
+                if fmt and not (self.search and not has_tag(tags, self.search)):
+                    stat = entry.stat()
+                    batch.append({"name": entry.name, "size": stat.st_size,
+                                  "mtime": stat.st_mtime, "tags": tags})
+            except Exception:
+                pass  # Corrupt/unreadable image: skip it rather than stop the scan
+            now = time.monotonic()
+            if len(batch) >= BATCH_SIZE or now - last_emit >= BATCH_INTERVAL or done == total:
+                if batch:
+                    self.rows_ready.emit(batch)
+                    batch = []
+                self.progress.emit(done, total)
+                last_emit = now
+        if batch:
+            self.rows_ready.emit(batch)
+
+
+class EditJob(Job):
+    """Runs change(path) on every path; change returns the image's new tag list."""
+    item_done = pyqtSignal(str, list, object, float)    # path, tags, size, mtime (object: sizes can pass 2 GB)
+
+    def __init__(self, paths, change):
+        super().__init__()
+        self.paths = paths
+        self.change = change
+        self.done = []      # Names that were modified
+        self.failed = []    # "name: error" for the ones that couldn't be
+
+    def run(self):
+        total = len(self.paths)
+        for count, path in enumerate(self.paths, 1):
+            if self.is_cancelled():
+                break
+            name = os.path.basename(path)
+            try:
+                tags = self.change(path)
+                stat = os.stat(path)
+            except Exception as e:
+                self.failed.append(f"{name}: {e}")
+            else:
+                self.done.append(name)
+                self.item_done.emit(path, tags, stat.st_size, stat.st_mtime)
+            self.progress.emit(count, total)

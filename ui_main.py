@@ -1,17 +1,21 @@
 # Logic regarding the GUI and user interactions
 import os
+from functools import partial
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QCursor, QFont, QGuiApplication, QIcon
 from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout,
                              QHeaderView, QLabel, QMainWindow, QMessageBox,
-                             QPushButton, QTableView, QVBoxLayout, QWidget)
+                             QProgressBar, QPushButton, QTableView, QVBoxLayout,
+                             QWidget)
 
 from dialog_window import DialogWindow, TagSelectionDialog
 from image_tree_model import ImageTreeModel
 from metadata_manager import add_tags, parse_tags, remove_tags
+from workers import EditJob, ScanJob
 
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+RESIZE_PRECISION = 500  # Rows measured when fitting the columns to their contents
 
 
 class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
@@ -19,6 +23,8 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         super().__init__()
         self.image_tree = ImageTreeModel()
         self.view = None
+        self.job = None         # The background job the window is showing, if any
+        self.running = []       # Every job whose thread may still be running (incl. cancelled ones)
         self.set_window_settings()
         self.init_UI()
 
@@ -35,9 +41,21 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         frame.moveCenter(area.center())
         self.move(frame.topLeft())
 
+    def closeEvent(self, event):
+        """Stops any background job before closing. Waits for the file being written,
+        so an image is never left half-saved."""
+        self.cancel_job()
+        for job in self.running:
+            job.cancel()
+        for job in self.running:
+            job.wait()
+        super().closeEvent(event)
+
     # --- Main menu -----------------------------------------------------------
     def init_UI(self):
         """Shows the main menu screen with user options as buttons in a vertical layout (vbox)"""
+        self.cancel_job()  # Leaving the folder view stops its scan
+
         central_widget = QWidget()
         vbox = QVBoxLayout(central_widget)
 
@@ -89,12 +107,83 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         return ""
 
     def open_folder(self, folder, search=None):
-        try:
-            self.image_tree.load_folder(folder, search)
-        except OSError as e:
-            QMessageBox.warning(self, "Error", f"No s'ha pogut obrir la carpeta:\n{e}")
-            return
+        """Shows the (empty) folder view straight away and fills it from a background scan."""
+        self.cancel_job()
+        self.image_tree.reset(folder, search)
         self.show_tree_view()
+        job = ScanJob(folder, search)
+        job.rows_ready.connect(partial(self.on_rows_ready, job))
+        self.start_job(job, "scan", "Llegint imatges...", partial(self.finish_scan, job))
+
+    # --- Background jobs -----------------------------------------------------
+    # Every handler below receives its job and ignores it if it is no longer the current one:
+    # signals a cancelled job sent just before stopping can still arrive afterwards.
+    def start_job(self, job, kind, text, on_finished):
+        """Runs job in the background, showing its progress. kind is "scan" or "edit"."""
+        self.job = job
+        self.running.append(job)
+        job.progress.connect(partial(self.on_job_progress, job))
+        job.finished.connect(partial(self.on_job_finished, job, on_finished))
+        self.progress_label.setText(text)
+        self.progress_bar.setRange(0, 0)  # "Busy" animation until the first progress report
+        self.set_busy(kind)
+        job.start()
+
+    def cancel_job(self):
+        """Leaving the view: stops the current job after the file it is on and drops its results.
+        Its thread ends by itself (closeEvent waits for it if the window is closed)."""
+        if self.job:
+            self.job.cancel()
+            self.job = None
+
+    def cancel_from_button(self):
+        """Cancel button: stops the job after the file it is on, but keeps the view,
+        which then shows what was done (finish_scan / finish_edit check is_cancelled)."""
+        if self.job:
+            self.job.cancel()
+            self.progress_label.setText("Cancel·lant...")
+            self.cancel_button.setEnabled(False)
+
+    def on_job_progress(self, job, done, total):
+        if job is self.job:
+            self.progress_bar.setRange(0, total)
+            self.progress_bar.setValue(done)
+
+    def on_job_finished(self, job, on_finished):
+        job.wait()  # The thread is ending: returns at once
+        self.running.remove(job)
+        if job is not self.job:
+            return  # Dropped by cancel_job
+        self.job = None
+        self.set_busy(None)
+        on_finished()
+
+    def set_busy(self, kind):
+        """Shows/hides the progress row and enables the buttons allowed meanwhile.
+        During a scan: anything but editing. During an edit: only Cancel."""
+        self.progress_row.setVisible(kind is not None)
+        self.cancel_button.setEnabled(True)
+        for button in self.edit_buttons:
+            button.setEnabled(kind is None)
+        for button in self.nav_buttons:
+            button.setEnabled(kind != "edit")
+
+    def finish_scan(self, job):
+        if job.error:
+            QMessageBox.warning(self, "Error", f"No s'ha pogut obrir la carpeta:\n{job.error}")
+            self.init_UI()
+            return
+        self.update_header(cancelled=job.is_cancelled())
+        self.fit_columns()
+
+    def on_rows_ready(self, job, batch):
+        if job is not self.job:
+            return
+        first_batch = self.image_tree.rowCount() == 0
+        self.image_tree.append_rows(batch)
+        self.update_header()
+        if first_batch:
+            self.fit_columns()  # So the columns look right while the rest loads
 
     # --- Folder / search results view ---------------------------------------
     def show_tree_view(self):
@@ -102,35 +191,66 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        header_text = f"Carpeta: {self.image_tree.folder}"
-        if self.image_tree.search:
-            header_text += (f"\nResultats de la cerca per a l'etiqueta: {self.image_tree.search}"
-                            f" ({self.image_tree.rowCount()} imatges)")
-        layout.addWidget(QLabel(header_text))
+        self.header_label = QLabel()
+        layout.addWidget(self.header_label)
+        self.update_header()
 
         self.view = QTableView()
         self.view.setModel(self.image_tree)
         self.view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)  # Multiple selection
         self.view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)  # Select whole rows
-        self.view.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        self.view.horizontalHeader().setStretchLastSection(True)
+        header = self.view.horizontalHeader()
+        # Columns are fitted on demand (fit_columns), not on every change: ResizeToContents
+        # would measure every row each time a batch of rows arrives
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header.setResizeContentsPrecision(RESIZE_PRECISION)
+        header.setStretchLastSection(True)
         layout.addWidget(self.view)
 
-        buttons = [
-            ("Afegeix etiqueta", self.add_tag_to_selected),
-            ("Selecciona tots", self.view.selectAll),
-            ("Esborra una o més etiquetes d'una sola imatge", self.remove_some_tags_of_selected),
-            ("Esborra totes les etiquetes d'imatges seleccionades", self.remove_tags_of_selected),
-            ("Torna al Menú principal", self.init_UI),
-        ]
-        button_row = QHBoxLayout()
-        for text, slot in buttons:
+        # Progress of the background job (hidden when there is none)
+        self.progress_row = QWidget()
+        progress_layout = QHBoxLayout(self.progress_row)
+        progress_layout.setContentsMargins(0, 0, 0, 0)
+        self.progress_label = QLabel()
+        self.progress_bar = QProgressBar()
+        self.cancel_button = QPushButton("Cancel·la")
+        self.cancel_button.clicked.connect(self.cancel_from_button)
+        progress_layout.addWidget(self.progress_label)
+        progress_layout.addWidget(self.progress_bar, stretch=1)
+        progress_layout.addWidget(self.cancel_button)
+        self.progress_row.hide()
+        layout.addWidget(self.progress_row)
+
+        def make_button(text, slot):
             button = QPushButton(text)
             button.clicked.connect(slot)
             button_row.addWidget(button)
+            return button
+
+        button_row = QHBoxLayout()
+        self.edit_buttons = [make_button("Afegeix etiqueta", self.add_tag_to_selected)]
+        self.nav_buttons = [make_button("Selecciona tots", self.view.selectAll)]
+        self.edit_buttons += [
+            make_button("Esborra una o més etiquetes d'una sola imatge", self.remove_some_tags_of_selected),
+            make_button("Esborra totes les etiquetes d'imatges seleccionades", self.remove_tags_of_selected),
+        ]
+        self.nav_buttons.append(make_button("Torna al Menú principal", self.init_UI))
         layout.addLayout(button_row)
 
         self.setCentralWidget(widget)
+
+    def update_header(self, cancelled=False):
+        text = f"Carpeta: {self.image_tree.folder}"
+        if self.image_tree.search:
+            text += (f"\nResultats de la cerca per a l'etiqueta: {self.image_tree.search}"
+                     f" ({self.image_tree.rowCount()} imatges)")
+        if cancelled:
+            text += "\nLectura cancel·lada: la llista és incompleta."
+        self.header_label.setText(text)
+
+    def fit_columns(self):
+        """Fits the columns to their contents (measuring up to RESIZE_PRECISION rows)."""
+        self.view.resizeColumnsToContents()
 
     def selected_rows(self):
         return sorted({index.row() for index in self.view.selectionModel().selectedRows()})
@@ -141,21 +261,31 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
             QMessageBox.information(self, "SortiFy", "Seleccioni almenys una imatge.")
         return rows
 
-    def apply_to_rows(self, rows, change):
-        """Runs change(path) on every row, updates the model with the returned tags,
-        and reports any file that failed. Returns the names that succeeded."""
-        done, failed = [], []
-        for row in rows:
-            name = self.image_tree.images[row]["name"]
-            try:
-                self.image_tree.set_tags(row, change(self.image_tree.path(row)))
-                done.append(name)
-            except Exception as e:
-                failed.append(f"{name}: {e}")
+    def apply_to_rows(self, rows, change, on_success=None):
+        """Runs change(path) on every row in the background. Each row is updated as soon as
+        its file is written; at the end, failures are reported and on_success(names) is called."""
+        job = EditJob([self.image_tree.path(row) for row in rows], change)
+        job.item_done.connect(partial(self.on_item_done, job))
+        self.start_job(job, "edit", "Modificant imatges...", partial(self.finish_edit, job, on_success))
+
+    def on_item_done(self, job, path, tags, size, mtime):
+        if job is not self.job:
+            return
+        row = self.image_tree.row_of(path)
+        if row is not None:
+            self.image_tree.set_tags(row, tags, size, mtime)
+
+    def finish_edit(self, job, on_success):
         self.image_tree.drop_non_matching()  # In search mode, hide images that lost the tag
-        if failed:
-            QMessageBox.warning(self, "Error", "No s'han pogut modificar:\n\n" + "\n".join(failed))
-        return done
+        self.update_header()
+        if job.is_cancelled():
+            QMessageBox.information(
+                self, "SortiFy",
+                f"Operació cancel·lada: s'han modificat {len(job.done)} de {len(job.paths)} imatge(s).")
+        if job.failed:
+            QMessageBox.warning(self, "Error", "No s'han pogut modificar:\n\n" + "\n".join(job.failed))
+        if on_success and job.done and not job.is_cancelled():
+            on_success(job.done)
 
     def add_tag_to_selected(self):
         """Asks the user to input a tag (or several, comma-separated) and adds it to the selected images"""
@@ -165,11 +295,13 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         tags = parse_tags(self.ask_tag("Etiqueta", "Introdueixi l'etiqueta\n(separi-les amb comes per afegir-ne diverses):"))
         if not tags:
             return
-        done = self.apply_to_rows(rows, lambda path: add_tags(path, tags))
-        if done:
+
+        def report(done):
             QMessageBox.information(
                 self, "SortiFy",
                 f"S'ha afegit l'etiqueta '{', '.join(tags)}' a {len(done)} fitxer(s):\n\n{', '.join(done)}")
+
+        self.apply_to_rows(rows, partial(add_tags, new_tags=tags), report)
 
     def remove_some_tags_of_selected(self):
         """Lets the user pick which tags to remove from a single selected image."""
@@ -189,7 +321,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
             return
         to_remove = dialog.get_selected()
         if to_remove:
-            self.apply_to_rows([row], lambda path: remove_tags(path, to_remove))
+            self.apply_to_rows([row], partial(remove_tags, tags_to_remove=to_remove))
 
     def remove_tags_of_selected(self):
         """Removes every tag from the selected images, after asking for confirmation."""

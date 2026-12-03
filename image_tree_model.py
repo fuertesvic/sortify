@@ -1,12 +1,14 @@
 # This class is used to implement a Model/View Architecture.
 # It keeps a data structure holding each image's file info and tags, so the view
 # doesn't have to open every image every time it repaints.
+# The files are read by a background ScanJob (workers.py), which feeds rows in via append_rows.
+# Only the main thread may call these methods.
 import os
 import time
 
 from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt
 
-from metadata_manager import read_image
+from workers import has_tag
 
 COLUMNS = ("Fitxer", "Mida (bytes)", "Darrera modificació", "Etiquetes")
 
@@ -17,6 +19,7 @@ class ImageTreeModel(QAbstractTableModel):
         self.images = []        # [{"name", "size", "mtime", "tags": [..]}]
         self.folder = None
         self.search = None      # Tag the current folder is filtered by, if any
+        self._rows = {}         # name -> row, to find a row from a background job's result
 
     # --- Required Qt methods -------------------------------------------------
     def rowCount(self, parent=QModelIndex()):
@@ -46,28 +49,25 @@ class ImageTreeModel(QAbstractTableModel):
         return None
 
     # --- Loading -------------------------------------------------------------
-    def load_folder(self, folder, search=None):
-        """Reads every supported image in the folder (replacing the previous contents).
-        If search is given, keeps only the images that have that tag."""
+    def reset(self, folder, search=None):
+        """Empties the table for a new folder (or search); a ScanJob then fills it."""
         self.beginResetModel()
         self.folder = folder
         self.search = search
         self.images = []
-        # scandir gives size/mtime with the listing (free on Windows), no extra call per file
-        with os.scandir(folder) as entries:
-            files = sorted((e for e in entries if e.is_file()), key=lambda e: e.name)
-        for entry in files:
-            try:
-                fmt, tags = read_image(entry.path)  # The only time the file is opened
-            except Exception:
-                continue  # Corrupt/unreadable image: skip it rather than crash
-            if fmt is None:
-                continue
-            if search and not self._has_tag(tags, search):
-                continue
-            stat = entry.stat()
-            self.images.append({"name": entry.name, "size": stat.st_size, "mtime": stat.st_mtime, "tags": tags})
+        self._rows = {}
         self.endResetModel()
+
+    def append_rows(self, batch):
+        """Adds a batch of rows read by a ScanJob at the end of the table."""
+        if not batch:
+            return
+        first = len(self.images)
+        self.beginInsertRows(QModelIndex(), first, first + len(batch) - 1)
+        for offset, item in enumerate(batch):
+            self._rows[item["name"]] = first + offset
+        self.images.extend(batch)
+        self.endInsertRows()
 
     # --- Helpers -------------------------------------------------------------
     def path(self, row):
@@ -76,12 +76,14 @@ class ImageTreeModel(QAbstractTableModel):
     def tags(self, row):
         return self.images[row]["tags"]
 
-    def set_tags(self, row, tags):
+    def row_of(self, path):
+        """The row showing this file, or None if it isn't in the table (anymore)."""
+        return self._rows.get(os.path.basename(path))
+
+    def set_tags(self, row, tags, size, mtime):
         """Updates a row after its tags were changed on disk."""
         item = self.images[row]
-        item["tags"] = tags
-        stat = os.stat(self.path(row))
-        item["size"], item["mtime"] = stat.st_size, stat.st_mtime
+        item["tags"], item["size"], item["mtime"] = tags, size, mtime
         self.dataChanged.emit(self.index(row, 0), self.index(row, len(COLUMNS) - 1))
 
     def drop_non_matching(self):
@@ -89,12 +91,8 @@ class ImageTreeModel(QAbstractTableModel):
         if not self.search:
             return
         for row in reversed(range(len(self.images))):
-            if not self._has_tag(self.images[row]["tags"], self.search):
+            if not has_tag(self.images[row]["tags"], self.search):
                 self.beginRemoveRows(QModelIndex(), row, row)
                 del self.images[row]
                 self.endRemoveRows()
-
-    @staticmethod
-    def _has_tag(tags, tag):
-        tag = tag.strip().lower()
-        return any(t.lower() == tag for t in tags)
+        self._rows = {item["name"]: row for row, item in enumerate(self.images)}
