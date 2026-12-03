@@ -1,9 +1,16 @@
 # Handles the metadata read/write actions.
 # Tags are stored as a comma-separated string:
 #   - PNG: in the "keywords" text chunk
-#   - JPG: in the EXIF UserComment field (written in place, without re-encoding the image)
+#   - JPG: in the EXIF UserComment field (without re-encoding the image)
 # The format is detected from the file contents, not its extension.
+# Images are saved safely: the new version is written to a temporary file next to the original
+# and then swapped in, so a crash, power cut or full disk never leaves a half-written image.
+import ctypes
+import io
 import os
+import shutil
+import sys
+import time
 
 import piexif
 import piexif.helper
@@ -12,6 +19,22 @@ from PIL.PngImagePlugin import PngInfo
 
 PNG_KEY = "keywords"
 SUPPORTED_FORMATS = {"PNG", "JPEG"}
+TEMP_SUFFIX = ".sortify-tmp"    # New version being written: ".photo.png.sortify-tmp"
+BACKUP_SUFFIX = ".sortify-bak"  # Original during the swap; deleted right after
+SWAP_ATTEMPTS = 5               # Retries if the file is briefly locked (antivirus scan, open in a viewer)
+
+
+def is_work_file(name):
+    """True for Sortify's temporary/backup files, which the folder view must not show."""
+    return name.endswith((TEMP_SUFFIX, BACKUP_SUFFIX))
+
+
+def work_file_original(name):
+    """The image a temporary/backup file belongs to: ".photo.png.sortify-tmp" -> "photo.png"."""
+    for suffix in (TEMP_SUFFIX, BACKUP_SUFFIX):
+        if name.startswith(".") and name.endswith(suffix):
+            return name[1:-len(suffix)]
+    return None
 
 
 def read_image(path):
@@ -71,13 +94,16 @@ def read_tags(path):
 
 def write_tags(path, tags, fmt=None):
     """Replaces the tags of a PNG/JPG image with the given list (an empty list clears them).
-    Pass fmt if it is already known, to avoid reopening the file to detect it."""
+    Pass fmt if it is already known, to avoid reopening the file to detect it.
+    If anything fails, the original file is left as it was."""
     fmt = fmt or image_format(path)
     value = ",".join(tags)
+    with open(path, "rb") as f:
+        data = f.read()  # Work from memory, so the original isn't held open while it is swapped
 
     if fmt == "PNG":
-        with Image.open(path) as img:
-            img.load()  # Read pixels now, since we overwrite the same file
+        with Image.open(io.BytesIO(data)) as img:
+            img.load()
             # Keep any other text metadata, replace ours
             metadata = PngInfo()
             for key, text in getattr(img, "text", {}).items():
@@ -85,19 +111,84 @@ def write_tags(path, tags, fmt=None):
                     metadata.add_text(key, text)
             if value:
                 metadata.add_text(PNG_KEY, value)
-            img.save(path, "PNG", pnginfo=metadata)
+            _save_safely(path, lambda f: img.save(f, "PNG", pnginfo=metadata))
 
     elif fmt == "JPEG":
-        exif = piexif.load(path)
+        exif = piexif.load(data)
         exif.setdefault("Exif", {})
         if value:
             exif["Exif"][piexif.ExifIFD.UserComment] = piexif.helper.UserComment.dump(value, encoding="unicode")
         else:
             exif["Exif"].pop(piexif.ExifIFD.UserComment, None)
-        piexif.insert(piexif.dump(exif), path)  # Writes EXIF in place, no quality loss
+        new_data = io.BytesIO()
+        piexif.insert(piexif.dump(exif), data, new_data)  # Only the EXIF block changes: no quality loss
+        _save_safely(path, lambda f: f.write(new_data.getvalue()))
 
     else:
         raise ValueError(f"Format no suportat: {os.path.basename(path)}")
+
+
+# --- Safe saving -------------------------------------------------------------
+def _save_safely(path, write):
+    """Calls write(file) on a temporary file next to path, forces it to disk, then swaps it
+    in for path. At every moment one complete version of the image exists, old or new."""
+    folder, name = os.path.split(os.path.abspath(path))
+    temp = os.path.join(folder, "." + name + TEMP_SUFFIX)
+    try:
+        with open(temp, "wb") as f:
+            write(f)
+            f.flush()
+            os.fsync(f.fileno())  # Otherwise a power cut could keep the swap but lose the data
+        _swap(temp, path)
+    except BaseException:
+        try:
+            os.remove(temp)
+        except OSError:
+            pass
+        raise
+
+
+if sys.platform == "win32":
+    from ctypes import wintypes
+
+    _ReplaceFileW = ctypes.WinDLL("kernel32", use_last_error=True).ReplaceFileW
+    _ReplaceFileW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                              wintypes.DWORD, wintypes.LPVOID, wintypes.LPVOID]
+    _ReplaceFileW.restype = wintypes.BOOL
+
+    # Failures where both files keep their names (nothing to undo): worth retrying
+    _RETRYABLE = {
+        5,      # ERROR_ACCESS_DENIED
+        32,     # ERROR_SHARING_VIOLATION: open in another program, or being scanned
+        1175,   # ERROR_UNABLE_TO_REMOVE_REPLACED
+        1176,   # ERROR_UNABLE_TO_MOVE_REPLACEMENT (with a backup name given)
+    }
+    _ORIGINAL_MOVED_TO_BACKUP = 1177  # ERROR_UNABLE_TO_MOVE_REPLACEMENT_2
+
+    def _swap(temp, path):
+        """Swaps with ReplaceFileW, which keeps the original's creation date, attributes,
+        permissions and hidden data streams (e.g. the "downloaded from the internet" mark)."""
+        folder, name = os.path.split(os.path.abspath(path))
+        backup = os.path.join(folder, "." + name + BACKUP_SUFFIX)
+        for attempt in range(1, SWAP_ATTEMPTS + 1):
+            if _ReplaceFileW(path, temp, backup, 0, None, None):
+                try:
+                    os.remove(backup)
+                except OSError:
+                    pass  # Harmless: hidden from the folder view, replaced on the next save
+                return
+            error = ctypes.get_last_error()
+            if error == _ORIGINAL_MOVED_TO_BACKUP:
+                os.replace(backup, path)  # Put the original back under its name, then give up
+                break
+            if error not in _RETRYABLE or attempt == SWAP_ATTEMPTS:
+                break
+            time.sleep(0.1 * attempt)  # 0.1 + 0.2 + 0.3 + 0.4 s at most
+        raise OSError(error, f"No s'ha pogut desar (fitxer bloquejat o en ús?): {ctypes.FormatError(error).strip()}")
+else:
+    def _swap(temp, path):
+        shutil.copymode(path, temp)  # Keep permissions (not times: the new mtime is how the cache sees the change)
+        os.replace(temp, path)
 
 
 def add_tags(path, new_tags):

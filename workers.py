@@ -11,7 +11,7 @@ import time
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from cache import TagCache, open_cache
-from metadata_manager import read_image
+from metadata_manager import is_work_file, read_image, work_file_original
 
 BATCH_SIZE = 200        # Send scanned rows to the window every 200 files...
 BATCH_INTERVAL = 0.1    # ...or every 0.1 s, whichever comes first
@@ -72,15 +72,18 @@ class ScanJob(Job):
         self.refresh = refresh
         self.error = None               # Set if the folder itself can't be read
         self.files_read = 0             # How many files had to be opened (the rest came from the cache)
+        self.leftovers_removed = 0      # Temporary/backup files of interrupted saves deleted
 
     def work(self):
         try:
             # scandir gives size/mtime with the listing (free on Windows), no extra call per file
             with os.scandir(self.folder) as entries:
-                files = sorted((e for e in entries if e.is_file()), key=lambda e: e.name)
+                all_files = [e for e in entries if e.is_file()]
         except OSError as e:
             self.error = e
             return
+        files = sorted((e for e in all_files if not is_work_file(e.name)), key=lambda e: e.name)
+        self.remove_leftovers(all_files)
 
         known = self.cached(TagCache.folder_rows, self.folder, default={})
         total = len(files)
@@ -122,6 +125,21 @@ class ScanJob(Job):
             self.cached(TagCache.save, self.folder, to_save)
         if not self.is_cancelled() and known:
             self.cached(TagCache.remove, self.folder, list(known))  # Files no longer in the folder
+
+
+    def remove_leftovers(self, all_files):
+        """Deletes temporary/backup files left by a save that was interrupted (crash, power cut),
+        but only when their image is still there: then it is complete, and the leftover is
+        never the only copy."""
+        names = {e.name for e in all_files}
+        for entry in all_files:
+            original = work_file_original(entry.name)
+            if original and original in names:
+                try:
+                    os.remove(entry.path)
+                    self.leftovers_removed += 1
+                except OSError:
+                    pass  # In use or already gone: try again on the next scan
 
 
 class EditJob(Job):
