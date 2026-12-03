@@ -2,12 +2,15 @@
 # Each job is a QThread whose run() does only file work (no widgets, no model):
 # results go back to the main thread through signals, which Qt queues automatically.
 # A job stops between files when cancelled, never in the middle of a write.
+# Each job opens its own connection to the tag cache (cache.py) for its thread.
 import os
+import sqlite3
 import threading
 import time
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
+from cache import TagCache, open_cache
 from metadata_manager import read_image
 
 BATCH_SIZE = 200        # Send scanned rows to the window every 200 files...
@@ -26,6 +29,7 @@ class Job(QThread):
     def __init__(self):
         super().__init__()
         self._cancelled = threading.Event()
+        self.cache = None               # This thread's TagCache connection, opened in run()
 
     def cancel(self):
         self._cancelled.set()
@@ -33,19 +37,43 @@ class Job(QThread):
     def is_cancelled(self):
         return self._cancelled.is_set()
 
+    def run(self):
+        self.cache = open_cache()
+        try:
+            self.work()
+        finally:
+            if self.cache:
+                self.cache.close()
+
+    def cached(self, method, *args, default=None):
+        """Calls a TagCache method. If the database fails, stops using it for the rest of
+        the job: the job carries on reading the files, as it would without a cache."""
+        if self.cache is None:
+            return default
+        try:
+            return method(self.cache, *args)
+        except sqlite3.Error:
+            self.cache.close()
+            self.cache = None
+            return default
+
 
 class ScanJob(Job):
-    """Reads every supported image in a folder. If search is given, keeps only the
-    images that have that tag. Rows are sent in batches through rows_ready."""
+    """Lists a folder and gets the tags of every supported image: from the cache if the file's
+    size and modification time haven't changed, otherwise by reading the file (and saving what
+    was read). If search is given, keeps only the images that have that tag. refresh=True ignores
+    the cache and reads every file. Rows are sent in batches through rows_ready."""
     rows_ready = pyqtSignal(list)       # [{"name", "size", "mtime", "tags"}, ...]
 
-    def __init__(self, folder, search=None):
+    def __init__(self, folder, search=None, refresh=False):
         super().__init__()
         self.folder = folder
         self.search = search
+        self.refresh = refresh
         self.error = None               # Set if the folder itself can't be read
+        self.files_read = 0             # How many files had to be opened (the rest came from the cache)
 
-    def run(self):
+    def work(self):
         try:
             # scandir gives size/mtime with the listing (free on Windows), no extra call per file
             with os.scandir(self.folder) as entries:
@@ -54,28 +82,46 @@ class ScanJob(Job):
             self.error = e
             return
 
+        known = self.cached(TagCache.folder_rows, self.folder, default={})
         total = len(files)
-        batch, last_emit = [], time.monotonic()
+        batch, to_save, last_emit = [], [], time.monotonic()
         for done, entry in enumerate(files, 1):
             if self.is_cancelled():
                 break
+            saved = known.pop(entry.name, None)
             try:
-                fmt, tags = read_image(entry.path)  # The only time the file is opened
-                if fmt and not (self.search and not has_tag(tags, self.search)):
-                    stat = entry.stat()
-                    batch.append({"name": entry.name, "size": stat.st_size,
-                                  "mtime": stat.st_mtime, "tags": tags})
-            except Exception:
-                pass  # Corrupt/unreadable image: skip it rather than stop the scan
+                stat = entry.stat()
+                if saved and not self.refresh and saved[:2] == (stat.st_size, stat.st_mtime_ns):
+                    fmt, tags = saved[2], saved[3]
+                else:
+                    self.files_read += 1
+                    try:
+                        fmt, tags = read_image(entry.path)
+                    except Exception:
+                        fmt, tags = None, []  # Corrupt image: remember to skip it until the file changes
+                    to_save.append((entry.name, stat.st_size, stat.st_mtime_ns, fmt, tags))
+            except OSError:
+                fmt = None  # File vanished or can't be accessed: skip it
+            if fmt and not (self.search and not has_tag(tags, self.search)):
+                batch.append({"name": entry.name, "size": stat.st_size,
+                              "mtime": stat.st_mtime, "tags": tags})
             now = time.monotonic()
-            if len(batch) >= BATCH_SIZE or now - last_emit >= BATCH_INTERVAL or done == total:
+            if (len(batch) >= BATCH_SIZE or len(to_save) >= BATCH_SIZE
+                    or now - last_emit >= BATCH_INTERVAL or done == total):
                 if batch:
                     self.rows_ready.emit(batch)
                     batch = []
+                if to_save:
+                    self.cached(TagCache.save, self.folder, to_save)
+                    to_save = []
                 self.progress.emit(done, total)
                 last_emit = now
         if batch:
             self.rows_ready.emit(batch)
+        if to_save:
+            self.cached(TagCache.save, self.folder, to_save)
+        if not self.is_cancelled() and known:
+            self.cached(TagCache.remove, self.folder, list(known))  # Files no longer in the folder
 
 
 class EditJob(Job):
@@ -89,7 +135,7 @@ class EditJob(Job):
         self.done = []      # Names that were modified
         self.failed = []    # "name: error" for the ones that couldn't be
 
-    def run(self):
+    def work(self):
         total = len(self.paths)
         for count, path in enumerate(self.paths, 1):
             if self.is_cancelled():
@@ -102,5 +148,7 @@ class EditJob(Job):
                 self.failed.append(f"{name}: {e}")
             else:
                 self.done.append(name)
+                # If this fails, the cache still has the old size/mtime, so the next scan rereads the file
+                self.cached(TagCache.update_tags, path, tags, stat.st_size, stat.st_mtime_ns)
                 self.item_done.emit(path, tags, stat.st_size, stat.st_mtime)
             self.progress.emit(count, total)

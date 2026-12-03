@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout,
 
 from dialog_window import DialogWindow, TagSelectionDialog
 from image_tree_model import ImageTreeModel
+import cache
 from metadata_manager import add_tags, parse_tags, remove_tags
 from workers import EditJob, ScanJob
 
@@ -25,6 +26,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         self.view = None
         self.job = None         # The background job the window is showing, if any
         self.running = []       # Every job whose thread may still be running (incl. cancelled ones)
+        cache.prepare()  # Create/repair the tag cache before any background job uses it
         self.set_window_settings()
         self.init_UI()
 
@@ -97,6 +99,11 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         if folder:
             self.open_folder(folder, search=tag)
 
+    def refresh_folder(self):
+        """Rereads every file of the folder on screen, for changes the cache can't notice
+        (another program changing tags but keeping the file's size and modification time)."""
+        self.open_folder(self.image_tree.folder, self.image_tree.search, refresh=True)
+
     def ask_folder(self):
         return QFileDialog.getExistingDirectory(self, "Seleccioni una carpeta")
 
@@ -106,12 +113,13 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
             return dialog.get_user_input()
         return ""
 
-    def open_folder(self, folder, search=None):
-        """Shows the (empty) folder view straight away and fills it from a background scan."""
+    def open_folder(self, folder, search=None, refresh=False):
+        """Shows the (empty) folder view straight away and fills it from a background scan.
+        refresh=True rereads every file instead of trusting the cache."""
         self.cancel_job()
         self.image_tree.reset(folder, search)
         self.show_tree_view()
-        job = ScanJob(folder, search)
+        job = ScanJob(folder, search, refresh)
         job.rows_ready.connect(partial(self.on_rows_ready, job))
         self.start_job(job, "scan", "Llegint imatges...", partial(self.finish_scan, job))
 
@@ -234,7 +242,10 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
             make_button("Esborra una o més etiquetes d'una sola imatge", self.remove_some_tags_of_selected),
             make_button("Esborra totes les etiquetes d'imatges seleccionades", self.remove_tags_of_selected),
         ]
-        self.nav_buttons.append(make_button("Torna al Menú principal", self.init_UI))
+        self.nav_buttons += [
+            make_button("Refresca", self.refresh_folder),
+            make_button("Torna al Menú principal", self.init_UI),
+        ]
         layout.addLayout(button_row)
 
         self.setCentralWidget(widget)
