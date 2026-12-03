@@ -2,7 +2,7 @@
 import os
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QFont, QIcon
+from PyQt6.QtGui import QCursor, QFont, QGuiApplication, QIcon
 from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout,
                              QHeaderView, QLabel, QMainWindow, QMessageBox,
                              QPushButton, QTableView, QVBoxLayout, QWidget)
@@ -25,8 +25,15 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
     def set_window_settings(self):
         """Sets the main window geometry, title and icon"""
         self.setWindowTitle("SortiFy")
-        self.resize(1100, 700)
         self.setWindowIcon(QIcon(os.path.join(ASSETS_DIR, "icon_for_window.jpg")))
+
+        # Center the window on the screen under the mouse (fits it to that screen's usable area)
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        area = screen.availableGeometry()
+        self.resize(min(1100, int(area.width() * 0.9)), min(700, int(area.height() * 0.9)))
+        frame = self.frameGeometry()
+        frame.moveCenter(area.center())
+        self.move(frame.topLeft())
 
     # --- Main menu -----------------------------------------------------------
     def init_UI(self):
