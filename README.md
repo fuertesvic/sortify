@@ -25,10 +25,11 @@ some tasks for the future me:
 - [x] Allow the user to remove a single tag within an image (done - 6th march '25)  
 - [x] Improve visual GUI -- Stop using TkInter and migrate to PyQt (done - 3rd dec '26)
 - [x] Improve performance within a large dataset (done - 3rd dec '26)
-- [ ] Allow the user to open images from within the App
+- [x] Allow the user to open images from within the App (done - 4th dec '26)
+- [ ] Add keybindings
+- [ ] Add inline editing of tags  
 - [ ] Implement searching for images with multiple matching tags
-- [ ] Allow to the user to search within multiple folders at once  
-- [ ] Add keybindings   
+- [ ] Allow to the user to search within multiple folders at once   
 - [ ] Allow to create folders based on tags
 - [ ] Make it compatible for other devices
 

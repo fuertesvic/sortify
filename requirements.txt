@@ -2,3 +2,8 @@ kaggle
 Pillow
 piexif
 PyQt6
+winrt-runtime; sys_platform == "win32"
+winrt-Windows.Foundation; sys_platform == "win32"
+winrt-Windows.Storage; sys_platform == "win32"
+winrt-Windows.Storage.Search; sys_platform == "win32"
+winrt-Windows.System; sys_platform == "win32"

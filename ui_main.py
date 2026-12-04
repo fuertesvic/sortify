@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout,
 from dialog_window import DialogWindow, TagSelectionDialog
 from image_tree_model import ImageTreeModel
 import cache
+import external_viewer
 from metadata_manager import add_tags, parse_tags, remove_tags
 from workers import EditJob, ScanJob
 
@@ -213,6 +214,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setResizeContentsPrecision(RESIZE_PRECISION)
         header.setStretchLastSection(True)
+        self.view.doubleClicked.connect(self.open_image)
         layout.addWidget(self.view)
 
         # Progress of the background job (hidden when there is none)
@@ -271,6 +273,16 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         if not rows:
             QMessageBox.information(self, "SortiFy", "Seleccioni almenys una imatge.")
         return rows
+
+    def open_image(self, index):
+        """Opens the double-clicked image in the system's default image viewer.
+        One image at a time only: opening many at once can crash the OS.
+        Double-clicking the tags column (3) does nothing."""
+        if index.column() == 3:
+            return
+        row = index.row()
+        if not external_viewer.open_image(self.image_tree.path(row)):
+            QMessageBox.warning(self, "Error", f"No s'ha pogut obrir:\n\n{self.image_tree.images[row]['name']}")
 
     def apply_to_rows(self, rows, change, on_success=None):
         """Runs change(path) on every row in the background. Each row is updated as soon as
