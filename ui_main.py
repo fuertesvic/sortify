@@ -4,16 +4,16 @@ from functools import partial
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QCursor, QFont, QGuiApplication, QIcon, QKeySequence, QShortcut
-from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout,
-                             QHeaderView, QLabel, QMainWindow, QMessageBox,
-                             QProgressBar, QPushButton, QTableView, QVBoxLayout,
-                             QWidget)
+from PyQt6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QApplication,
+                             QFileDialog, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
+                             QMessageBox, QProgressBar, QPushButton, QTableView,
+                             QVBoxLayout, QWidget)
 
 from dialog_window import DialogWindow, TagSelectionDialog
-from image_tree_model import ImageTreeModel
+from image_tree_model import TAGS_COLUMN, ImageTreeModel
 import cache
 import external_viewer
-from metadata_manager import add_tags, parse_tags, remove_tags
+from metadata_manager import add_tags, parse_tags, remove_tags, replace_tags
 from workers import EditJob, ScanJob
 
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
@@ -33,6 +33,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
     def __init__(self):
         super().__init__()
         self.image_tree = ImageTreeModel()
+        self.image_tree.tags_edited.connect(self.on_tags_edited)
         self.view = None
         self.job = None         # The background job the window is showing, if any
         self.running = []       # Every job whose thread may still be running (incl. cancelled ones)
@@ -158,9 +159,14 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
             self.job = None
 
     def on_escape(self):
-        """Esc in the folder view: cancels a running tag edit (leaving isn't allowed meanwhile);
+        """Esc in the folder view: closes the inline tag editor without saving, if it is open;
+        else cancels a running tag edit (leaving isn't allowed meanwhile);
         otherwise goes back to the main menu, which also stops a running scan."""
-        if isinstance(self.job, EditJob):
+        if self.view.state() == QAbstractItemView.State.EditingState:
+            editor = QApplication.focusWidget()
+            self.view.closeEditor(editor, QAbstractItemDelegate.EndEditHint.RevertModelCache)
+            self.view.setFocus()
+        elif isinstance(self.job, EditJob):
             self.cancel_from_button()
         else:
             self.init_UI()
@@ -196,6 +202,9 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
             button.setEnabled(kind is None)
         for button in self.nav_buttons:
             button.setEnabled(kind != "edit")
+        # Inline tag editing follows the edit buttons: only when no job is running
+        self.view.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked if kind is None
+                                  else QAbstractItemView.EditTrigger.NoEditTriggers)
 
     def finish_scan(self, job):
         if job.error:
@@ -236,6 +245,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setResizeContentsPrecision(RESIZE_PRECISION)
         header.setStretchLastSection(True)
+        self.view.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked)  # Only on the tags column (see flags)
         self.view.doubleClicked.connect(self.open_image)
         for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):  # Main and numpad Enter
             shortcut = QShortcut(QKeySequence(key), self.view, self.open_current_image,
@@ -269,7 +279,8 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
             return button
 
         button_row = QHBoxLayout()
-        self.edit_buttons = [make_button("Afegeix etiqueta", self.add_tag_to_selected, "T", "Ctrl+T")]
+        self.edit_buttons = [make_button("Afegeix etiqueta", self.add_tag_to_selected)]
+        self.edit_buttons[0].setToolTip("Drecera: T (amb diverses imatges seleccionades)")  # See on_tag_key
         self.nav_buttons = [make_button("Selecciona tots", self.view.selectAll)]  # Ctrl+A: built into the table
         self.edit_buttons += [
             make_button("Esborra una o més etiquetes d'una sola imatge", self.remove_some_tags_of_selected,
@@ -284,6 +295,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         self.nav_buttons[-1].setToolTip("Drecera: Esc")  # See on_escape
         layout.addLayout(button_row)
         QShortcut(QKeySequence("Esc"), widget, self.on_escape)  # Dies with this screen
+        QShortcut(QKeySequence("T"), widget, self.on_tag_key)
 
         self.setCentralWidget(widget)
         self.view.setFocus()  # Arrow keys move through the images straight away
@@ -313,8 +325,8 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
     def open_image(self, index):
         """Opens the double-clicked image in the system's default image viewer.
         One image at a time only: opening many at once can crash the OS.
-        Double-clicking the tags column (3) does nothing."""
-        if index.column() == 3:
+        Double-clicking the tags column edits the tags instead (see flags in the model)."""
+        if index.column() == TAGS_COLUMN:
             return
         row = index.row()
         if not external_viewer.open_image(self.image_tree.path(row)):
@@ -326,6 +338,26 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         index = self.view.currentIndex()
         if index.isValid():
             self.open_image(index.siblingAtColumn(0))
+
+    def on_tag_key(self):
+        """T: with one image selected, edits its tags inline; with several, opens the
+        add-tag dialog for all of them. Like the edit buttons, only when no job is running."""
+        if not self.edit_buttons[0].isEnabled():
+            return
+        rows = self.require_selection()
+        if len(rows) == 1:
+            index = self.image_tree.index(rows[0], TAGS_COLUMN)
+            self.view.setCurrentIndex(index)  # Keeps the row selected
+            self.view.edit(index)
+        elif rows:
+            self.add_tag_to_selected()
+
+    def on_tags_edited(self, row, text):
+        """The inline editor was closed with text: saves it as the image's whole tag list."""
+        tags = parse_tags(text)
+        if self.job or tags == self.image_tree.tags(row):
+            return  # Unchanged (or, in theory, a job started meanwhile): nothing to write
+        self.apply_to_rows([row], partial(replace_tags, new_tags=tags))
 
     def apply_to_rows(self, rows, change, on_success=None):
         """Runs change(path) on every row in the background. Each row is updated as soon as

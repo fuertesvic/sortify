@@ -200,6 +200,14 @@ def add_tags(path, new_tags):
     return tags
 
 
+def replace_tags(path, new_tags):
+    """Replaces all the tags of an image with new_tags. Returns the resulting tag list."""
+    fmt, old_tags = read_image(path)
+    if new_tags != old_tags:  # Same list: leave the file untouched
+        write_tags(path, new_tags, fmt)
+    return new_tags
+
+
 def remove_tags(path, tags_to_remove=None):
     """Removes the given tags from an image, or all of them if none are given. Returns the resulting tag list."""
     fmt, old_tags = read_image(path)

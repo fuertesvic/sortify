@@ -6,14 +6,19 @@
 import os
 import time
 
-from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt
+from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt, pyqtSignal
 
 from workers import has_tag
 
 COLUMNS = ("Fitxer", "Mida (bytes)", "Darrera modificació", "Etiquetes")
+TAGS_COLUMN = 3
 
 
 class ImageTreeModel(QAbstractTableModel):
+    # A tags cell was edited in the table: row, typed text. The model doesn't change itself:
+    # the window writes the tags to the file and the row is updated once they are saved.
+    tags_edited = pyqtSignal(int, str)
+
     def __init__(self):
         super().__init__()
         self.images = []        # [{"name", "size", "mtime", "tags": [..]}]
@@ -29,9 +34,13 @@ class ImageTreeModel(QAbstractTableModel):
         return 0 if parent.isValid() else len(COLUMNS)
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
-        if not index.isValid() or role != Qt.ItemDataRole.DisplayRole:
+        if not index.isValid():
             return None
         item = self.images[index.row()]
+        if role == Qt.ItemDataRole.EditRole and index.column() == TAGS_COLUMN:
+            return ", ".join(item["tags"])  # What the inline editor starts with
+        if role != Qt.ItemDataRole.DisplayRole:
+            return None
         column = index.column()
         if column == 0:
             return item["name"]
@@ -39,9 +48,22 @@ class ImageTreeModel(QAbstractTableModel):
             return item["size"]
         if column == 2:
             return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(item["mtime"]))
-        if column == 3:
+        if column == TAGS_COLUMN:
             return ", ".join(item["tags"])
         return None
+
+    def flags(self, index):
+        flags = super().flags(index)
+        if index.isValid() and index.column() == TAGS_COLUMN:
+            flags |= Qt.ItemFlag.ItemIsEditable  # Only the tags can be edited inline
+        return flags
+
+    def setData(self, index, value, role=Qt.ItemDataRole.EditRole):
+        """The inline editor was closed with a new text: hands it to the window (tags_edited)."""
+        if role != Qt.ItemDataRole.EditRole or not index.isValid() or index.column() != TAGS_COLUMN:
+            return False
+        self.tags_edited.emit(index.row(), value)
+        return False  # Nothing changed yet: the row is updated once the file is saved
 
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
         if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:

@@ -34,11 +34,12 @@ Folder / search view:
 | `Shift+Up` / `Shift+Down` | Select several images |
 | `Ctrl+A` | Select all |
 | `Enter` / double-click | Open the image in the default viewer (further opens are ignored for 2 seconds) |
-| `T` / `Ctrl+T` | Add a tag to the selected images |
+| Double-click on the tags | Edit the image's tags inline (`Enter` saves, `Esc` cancels) |
+| `T` | One image selected: edit its tags inline. Several: add a tag to all of them |
 | `Backspace` | Remove one or more tags from a single image |
 | `Delete` | Remove all tags from the selected images |
 | `F5` | Refresh |
-| `Esc` | Back to the main menu (during a tag edit: cancel the edit) |
+| `Esc` | Back to the main menu. While editing tags inline: cancel without saving. While tags are being saved: cancel the save |
 
   
 
@@ -51,7 +52,7 @@ some tasks for the future me:
 - [x] Improve performance within a large dataset (done - 3rd dec '26)
 - [x] Allow the user to open images from within the App (done - 4th dec '26)
 - [x] Add keybindings (done - 4th dec '26)
-- [ ] Add inline editing of tags  
+- [x] Add inline editing of tags (done - 4th dec '26)  
 - [ ] Implement searching for images with multiple matching tags
 - [ ] Allow to the user to search within multiple folders at once   
 - [ ] Allow to create folders based on tags
