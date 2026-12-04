@@ -238,8 +238,9 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         header.setStretchLastSection(True)
         self.view.doubleClicked.connect(self.open_image)
         for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):  # Main and numpad Enter
-            QShortcut(QKeySequence(key), self.view, self.open_current_image,
-                      context=Qt.ShortcutContext.WidgetShortcut)
+            shortcut = QShortcut(QKeySequence(key), self.view, self.open_current_image,
+                                 context=Qt.ShortcutContext.WidgetShortcut)
+            shortcut.setAutoRepeat(False)  # Holding Enter down opens one image, not dozens
         layout.addWidget(self.view)
 
         # Progress of the background job (hidden when there is none)

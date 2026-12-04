@@ -33,7 +33,7 @@ Folder / search view:
 | `Up` / `Down` | Move between images |
 | `Shift+Up` / `Shift+Down` | Select several images |
 | `Ctrl+A` | Select all |
-| `Enter` / double-click | Open the image in the default viewer |
+| `Enter` / double-click | Open the image in the default viewer (further opens are ignored for 2 seconds) |
 | `T` / `Ctrl+T` | Add a tag to the selected images |
 | `Backspace` | Remove one or more tags from a single image |
 | `Delete` | Remove all tags from the selected images |

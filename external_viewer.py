@@ -8,6 +8,7 @@ import asyncio
 import os
 import subprocess
 import sys
+import time
 import traceback
 
 from PyQt6.QtCore import QUrl
@@ -21,15 +22,26 @@ except ImportError:  # Not Windows, or the winrt packages aren't installed
     Launcher = None
 
 NEIGHBOR_TYPES = [".png", ".jpg", ".jpeg"]  # Files the viewer's arrows step through
+OPEN_COOLDOWN = 2.0  # Seconds after an open during which further opens are ignored
+
+_last_open = 0.0     # time.monotonic() of the last open
+_helper = None       # The last helper process started
 
 
 def open_image(path):
     """Opens path in the default viewer. Returns False if it couldn't be opened.
-    On Windows the helper's own result isn't awaited, so SortiFy never freezes meanwhile."""
+    On Windows the helper's own result isn't awaited, so SortiFy never freezes meanwhile.
+    Requests arriving too soon after the previous one are ignored (and count as opened):
+    every open starts a new viewer window, and many at once can crash the OS."""
+    global _last_open, _helper
+    still_opening = _helper is not None and _helper.poll() is None
+    if still_opening or time.monotonic() - _last_open < OPEN_COOLDOWN:
+        return True
+    _last_open = time.monotonic()
     if Launcher is not None:
         try:
-            subprocess.Popen([sys.executable, os.path.abspath(__file__), os.path.abspath(path)],
-                             creationflags=subprocess.CREATE_NO_WINDOW)
+            _helper = subprocess.Popen([sys.executable, os.path.abspath(__file__), os.path.abspath(path)],
+                                       creationflags=subprocess.CREATE_NO_WINDOW)
             return True
         except OSError:  # The helper couldn't be started: open the file alone instead
             traceback.print_exc()  # A failed launch should never be silent
