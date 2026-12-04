@@ -3,7 +3,7 @@ import os
 from functools import partial
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QCursor, QFont, QGuiApplication, QIcon
+from PyQt6.QtGui import QCursor, QFont, QGuiApplication, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout,
                              QHeaderView, QLabel, QMainWindow, QMessageBox,
                              QProgressBar, QPushButton, QTableView, QVBoxLayout,
@@ -18,6 +18,15 @@ from workers import EditJob, ScanJob
 
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 RESIZE_PRECISION = 500  # Rows measured when fitting the columns to their contents
+
+
+def add_shortcuts(button, *keys):
+    """Gives a button keyboard shortcuts, listed in its tooltip. They press the button,
+    so they do nothing while it is disabled (animateClick ignores disabled buttons)."""
+    for key in keys:
+        QShortcut(QKeySequence(key), button, button.animateClick)
+    names = ", ".join(QKeySequence(key).toString(QKeySequence.SequenceFormat.NativeText) for key in keys)
+    button.setToolTip(f"Drecera: {names}")
 
 
 class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
@@ -81,6 +90,9 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         browse_btn.clicked.connect(self.browse_folder)
         search_btn.clicked.connect(self.search_images_with_tag)
         exit_btn.clicked.connect(self.close)
+        add_shortcuts(browse_btn, "O")
+        add_shortcuts(search_btn, "Ctrl+F")
+        add_shortcuts(exit_btn, "Ctrl+Q")
 
         self.view = None
         self.setCentralWidget(central_widget)  # Qt deletes the previous screen
@@ -145,6 +157,14 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
             self.job.cancel()
             self.job = None
 
+    def on_escape(self):
+        """Esc in the folder view: cancels a running tag edit (leaving isn't allowed meanwhile);
+        otherwise goes back to the main menu, which also stops a running scan."""
+        if isinstance(self.job, EditJob):
+            self.cancel_from_button()
+        else:
+            self.init_UI()
+
     def cancel_from_button(self):
         """Cancel button: stops the job after the file it is on, but keeps the view,
         which then shows what was done (finish_scan / finish_edit check is_cancelled)."""
@@ -193,6 +213,8 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         self.update_header()
         if first_batch:
             self.fit_columns()  # So the columns look right while the rest loads
+            if not self.view.selectionModel().hasSelection():
+                self.view.selectRow(0)  # So the arrow keys start from the first image
 
     # --- Folder / search results view ---------------------------------------
     def show_tree_view(self):
@@ -215,6 +237,9 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         header.setResizeContentsPrecision(RESIZE_PRECISION)
         header.setStretchLastSection(True)
         self.view.doubleClicked.connect(self.open_image)
+        for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):  # Main and numpad Enter
+            QShortcut(QKeySequence(key), self.view, self.open_current_image,
+                      context=Qt.ShortcutContext.WidgetShortcut)
         layout.addWidget(self.view)
 
         # Progress of the background job (hidden when there is none)
@@ -225,32 +250,42 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         self.progress_bar = QProgressBar()
         self.cancel_button = QPushButton("Cancel·la")
         self.cancel_button.clicked.connect(self.cancel_from_button)
+        self.cancel_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Keep the arrow keys on the table
+        self.cancel_button.setToolTip("Drecera: Esc")  # See on_escape
         progress_layout.addWidget(self.progress_label)
         progress_layout.addWidget(self.progress_bar, stretch=1)
         progress_layout.addWidget(self.cancel_button)
         self.progress_row.hide()
         layout.addWidget(self.progress_row)
 
-        def make_button(text, slot):
+        def make_button(text, slot, *keys):
             button = QPushButton(text)
             button.clicked.connect(slot)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Clicking it leaves the arrow keys on the table
+            if keys:
+                add_shortcuts(button, *keys)
             button_row.addWidget(button)
             return button
 
         button_row = QHBoxLayout()
-        self.edit_buttons = [make_button("Afegeix etiqueta", self.add_tag_to_selected)]
-        self.nav_buttons = [make_button("Selecciona tots", self.view.selectAll)]
+        self.edit_buttons = [make_button("Afegeix etiqueta", self.add_tag_to_selected, "T", "Ctrl+T")]
+        self.nav_buttons = [make_button("Selecciona tots", self.view.selectAll)]  # Ctrl+A: built into the table
         self.edit_buttons += [
-            make_button("Esborra una o més etiquetes d'una sola imatge", self.remove_some_tags_of_selected),
-            make_button("Esborra totes les etiquetes d'imatges seleccionades", self.remove_tags_of_selected),
+            make_button("Esborra una o més etiquetes d'una sola imatge", self.remove_some_tags_of_selected,
+                        "Backspace"),
+            make_button("Esborra totes les etiquetes d'imatges seleccionades", self.remove_tags_of_selected,
+                        "Delete"),
         ]
         self.nav_buttons += [
-            make_button("Refresca", self.refresh_folder),
+            make_button("Refresca", self.refresh_folder, "F5"),
             make_button("Torna al Menú principal", self.init_UI),
         ]
+        self.nav_buttons[-1].setToolTip("Drecera: Esc")  # See on_escape
         layout.addLayout(button_row)
+        QShortcut(QKeySequence("Esc"), widget, self.on_escape)  # Dies with this screen
 
         self.setCentralWidget(widget)
+        self.view.setFocus()  # Arrow keys move through the images straight away
 
     def update_header(self, cancelled=False):
         text = f"Carpeta: {self.image_tree.folder}"
@@ -283,6 +318,13 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         row = index.row()
         if not external_viewer.open_image(self.image_tree.path(row)):
             QMessageBox.warning(self, "Error", f"No s'ha pogut obrir:\n\n{self.image_tree.images[row]['name']}")
+
+    def open_current_image(self):
+        """Enter: opens the image of the current row (the one with the focus outline),
+        whichever column the focus is on."""
+        index = self.view.currentIndex()
+        if index.isValid():
+            self.open_image(index.siblingAtColumn(0))
 
     def apply_to_rows(self, rows, change, on_success=None):
         """Runs change(path) on every row in the background. Each row is updated as soon as

@@ -16,6 +16,30 @@ It has a GUI which allows the user to:
 
 The user can define tags and add then to img metadata and then perform actions such as searching all images with a specific tag.  
 
+## Keyboard shortcuts
+
+Main menu:
+
+| Key | Action |
+|---|---|
+| `O` | Browse a folder |
+| `Ctrl+F` | Search images by tag |
+| `Ctrl+Q` | Quit |
+
+Folder / search view:
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` | Move between images |
+| `Shift+Up` / `Shift+Down` | Select several images |
+| `Ctrl+A` | Select all |
+| `Enter` / double-click | Open the image in the default viewer |
+| `T` / `Ctrl+T` | Add a tag to the selected images |
+| `Backspace` | Remove one or more tags from a single image |
+| `Delete` | Remove all tags from the selected images |
+| `F5` | Refresh |
+| `Esc` | Back to the main menu (during a tag edit: cancel the edit) |
+
   
 
 # Development Log
@@ -26,7 +50,7 @@ some tasks for the future me:
 - [x] Improve visual GUI -- Stop using TkInter and migrate to PyQt (done - 3rd dec '26)
 - [x] Improve performance within a large dataset (done - 3rd dec '26)
 - [x] Allow the user to open images from within the App (done - 4th dec '26)
-- [ ] Add keybindings
+- [x] Add keybindings (done - 4th dec '26)
 - [ ] Add inline editing of tags  
 - [ ] Implement searching for images with multiple matching tags
 - [ ] Allow to the user to search within multiple folders at once   
