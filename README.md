@@ -32,8 +32,19 @@ Recent folders (shown when choosing a folder, once there are any):
 |---|---|
 | `Up` / `Down` | Move between folders |
 | `Enter` | Open the folder |
-| `O` | Choose another folder with the system's window |
+| `O` | Choose another folder |
 | `Delete` | Take the folder off the list (the folder itself isn't touched) |
+| `Esc` | Cancel |
+
+Choosing another folder:
+
+| Key | Action |
+|---|---|
+| `Up` / `Down`, or typing a name | Move between folders |
+| `Right` / double-click | Go into the folder |
+| `Left` | Go up one level (above `C:`, all the drives) |
+| `Enter` | Choose the highlighted folder, or the current one if it has no subfolders |
+| `Ctrl+O` | Use the system's folder window instead |
 | `Esc` | Cancel |
 
 Folder / search view:

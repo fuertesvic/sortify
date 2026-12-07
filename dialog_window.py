@@ -1,5 +1,9 @@
 # Pop-up windows shown on top of the main window.
-from PyQt6.QtCore import QDir
+import os
+import stat
+import sys
+
+from PyQt6.QtCore import QCollator, QDir, Qt
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
                              QLineEdit, QListWidget, QPushButton, QVBoxLayout)
@@ -89,6 +93,135 @@ class FolderDialog(QDialog):
             self.removed.append(self.folders.pop(row))
             self.list.takeItem(row)
         self.list.setFocus()
+
+
+def is_hidden(entry):
+    """True if a folder (an os.scandir entry) is hidden: by its name, or by its Windows attributes."""
+    attributes = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)  # Only on Windows
+    return entry.name.startswith(".") or bool(attributes & stat.FILE_ATTRIBUTE_HIDDEN)
+
+
+def subfolders(folder):
+    """Paths of the visible folders inside folder, by name (2 before 10). OSError if it can't be read."""
+    names = []
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            try:
+                if entry.is_dir() and not is_hidden(entry):
+                    names.append(entry.name)
+            except OSError:
+                pass  # Vanished or can't be accessed: leave it out
+    collator = QCollator()
+    collator.setNumericMode(True)
+    return [os.path.join(folder, name) for name in sorted(names, key=collator.sortKey)]
+
+
+class FolderBrowser(QDialog):
+    """Lets the user find any folder with the keyboard. Enter always means "choose this one" and
+    the right arrow "go into it" (in the Windows folder window, Enter can mean either).
+    If exec() returns Accepted, folder is the chosen one, or None to use the system's window instead.
+    It opens next to start, with start highlighted, or in the user's folder if start is None."""
+
+    def __init__(self, start=None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Seleccioni una carpeta")
+        self.resize(700, 460)
+        self.folder = None
+        self.current = ""   # The folder whose subfolders are listed ("": the list of drives)
+        self.paths = []     # In the same order as the rows of the list
+
+        self.path_label = QLabel(self)
+        self.list = QListWidget(self)
+        self.target_label = QLabel(self)
+        for label in (self.path_label, self.target_label):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+        hint_label = QLabel("↑↓ moure · → entrar-hi · ← pujar un nivell · Enter triar · "
+                            "escrigui un nom per saltar-hi", self)
+        hint_label.setStyleSheet("color: gray; font-size: 9pt;")
+
+        self.list.currentRowChanged.connect(self.show_target)
+        self.list.itemDoubleClicked.connect(self.go_in)
+        # Only while the list has the focus: on the buttons, the arrows move between them
+        for key, slot in (("Right", self.go_in), ("Left", self.go_up)):
+            QShortcut(QKeySequence(key), self.list, slot, context=Qt.ShortcutContext.WidgetShortcut)
+        # Not just O: typing a name that contains one ("Photos") has to reach the list
+        QShortcut(QKeySequence("Ctrl+O"), self, self.accept).setAutoRepeat(False)
+
+        buttons = QHBoxLayout()
+        for text, slot in (("Tria [Enter]", self.choose), ("Entra-hi [→]", self.go_in), ("Puja [←]", self.go_up),
+                           ("Finestra del sistema… [Ctrl+O]", self.accept), ("Cancel·la [Esc]", self.reject)):
+            button = QPushButton(text)
+            button.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # Clicking it leaves the keys on the list
+            button.clicked.connect(slot)
+            buttons.addWidget(button)
+        buttons.itemAt(0).widget().setDefault(True)  # Enter presses it while the list has the focus
+
+        layout = QVBoxLayout(self)
+        for widget in (self.path_label, self.list, self.target_label, hint_label):
+            layout.addWidget(widget)
+        layout.addLayout(buttons)
+        self.list.setFocus()
+
+        # If the first one can't be read, fall back to the next
+        if not (start and self.show_parent_of(os.path.abspath(start))):
+            self.show_folder(os.path.expanduser("~")) or self.show_folder("")
+
+    def show_folder(self, folder, highlight=None):
+        """Lists the subfolders of folder ("": the drives), highlighting one of them.
+        If it can't be read, says so, stays where it was and returns False."""
+        try:
+            paths = subfolders(folder) if folder else [os.path.abspath(d.absoluteFilePath()) for d in QDir.drives()]
+        except OSError as e:
+            self.target_label.setText(f"No s'ha pogut obrir {self.breakable(folder)}: {e.strerror}")
+            return False
+        if highlight and highlight not in paths:
+            paths.insert(0, highlight)  # A hidden folder the user was in: keep it reachable
+        self.current, self.paths = folder, paths
+        self.path_label.setText(self.breakable(folder) if folder else "Unitats")
+        self.list.clear()
+        self.list.addItems([os.path.basename(path) or path for path in paths])  # Drives have no base name
+        self.list.setCurrentRow(paths.index(highlight) if highlight else 0)
+        self.show_target()
+        return True
+
+    def show_parent_of(self, folder):
+        parent = os.path.dirname(folder)
+        if parent != folder:
+            return self.show_folder(parent, highlight=folder)
+        if sys.platform == "win32":
+            return self.show_folder("", highlight=folder)  # Above a drive: all the drives
+        return self.show_folder(folder)  # Nothing above /
+
+    def highlighted(self):
+        row = self.list.currentRow()
+        return self.paths[row] if 0 <= row < len(self.paths) else None
+
+    def target(self):
+        """What Enter chooses: the highlighted folder, or the current one if it has no subfolders."""
+        return self.highlighted() or self.current
+
+    def show_target(self):
+        note = "" if self.paths else " (no té subcarpetes)"
+        self.target_label.setText(f"Enter triarà: {self.breakable(self.target())}{note}")
+
+    @staticmethod
+    def breakable(path):
+        """Lets a label wrap a long path after each separator (with invisible spaces)."""
+        return path.replace(os.sep, os.sep + chr(0x200B))
+
+    def go_in(self):
+        if self.highlighted():
+            self.show_folder(self.highlighted())
+
+    def go_up(self):
+        if self.current:
+            self.show_parent_of(self.current)
+
+    def choose(self):
+        if self.target():
+            self.folder = QDir.fromNativeSeparators(self.target())  # Like the system's window returns it
+            self.accept()
 
 
 class TagSelectionDialog(QDialog):

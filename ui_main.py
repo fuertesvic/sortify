@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QApplicat
                              QMessageBox, QProgressBar, QPushButton, QTableView,
                              QVBoxLayout, QWidget)
 
-from dialog_window import DialogWindow, FolderDialog, TagSelectionDialog
+from dialog_window import DialogWindow, FolderBrowser, FolderDialog, TagSelectionDialog
 from image_tree_model import TAGS_COLUMN, ImageTreeModel
 import cache
 import external_viewer
@@ -137,7 +137,8 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         self.open_folder(self.image_tree.folder, self.image_tree.search, refresh=True)
 
     def ask_folder(self):
-        """Asks for a folder: first from the recent ones, if any, else with the system's window.
+        """Asks for a folder: first from the recent ones, if any, then from all of them. The
+        system's window is only used if the user asks for it.
         Returns "" if the user cancels."""
         # Missing folders are hidden, not forgotten: they may be on an unplugged drive
         recent = [folder for folder in self.recent_folders() if os.path.isdir(folder)]
@@ -151,7 +152,10 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
                 return ""
             folder = dialog.folder
         if not folder:
-            folder = QFileDialog.getExistingDirectory(self, "Seleccioni una carpeta", recent[0] if recent else "")
+            browser = FolderBrowser(recent[0] if recent else None, self)
+            if browser.exec() != FolderBrowser.DialogCode.Accepted:
+                return ""
+            folder = browser.folder or QFileDialog.getExistingDirectory(self, "Seleccioni una carpeta", browser.current)
         if folder:
             others = [f for f in self.recent_folders() if cache.folder_key(f) != cache.folder_key(folder)]
             self.save_recent_folders([folder] + others)
