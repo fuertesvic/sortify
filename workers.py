@@ -16,6 +16,7 @@ from metadata_manager import is_work_file, read_image, work_file_original
 
 BATCH_SIZE = 200        # Send scanned rows to the window every 200 files...
 BATCH_INTERVAL = 0.1    # ...or every 0.1 s, whichever comes first
+IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg")    # Only to tell whether an unreadable file is an image
 
 
 class TagSearch(NamedTuple):
@@ -78,6 +79,7 @@ class ScanJob(Job):
         self.search = search
         self.refresh = refresh
         self.errors = {}                # folder -> error, for the folders that can't be read
+        self.unreadable = 0             # Images that couldn't be read (e.g. locked by another program)
         self.files_read = 0             # How many files had to be opened (the rest came from the cache)
         self.leftovers_removed = 0      # Temporary/backup files of interrupted saves deleted
         self.done = self.total = 0      # Files, counting every folder
@@ -118,11 +120,16 @@ class ScanJob(Job):
                     self.files_read += 1
                     try:
                         fmt, tags = read_image(entry.path)
+                    except OSError:
+                        raise  # Can't be read now: don't save anything, so the next scan tries again
                     except Exception:
                         fmt, tags = None, []  # Corrupt image: remember to skip it until the file changes
                     to_save.append((entry.name, stat.st_size, stat.st_mtime_ns, fmt, tags))
+            except FileNotFoundError:
+                fmt = None  # Deleted since the folder was listed
             except OSError:
-                fmt = None  # File vanished or can't be accessed: skip it
+                fmt = None
+                self.unreadable += entry.name.lower().endswith(IMAGE_EXTENSIONS)
             if fmt and not (self.search and not self.search.matches(tags)):
                 batch.append({"folder": folder, "name": entry.name, "size": stat.st_size,
                               "mtime": stat.st_mtime, "tags": tags})

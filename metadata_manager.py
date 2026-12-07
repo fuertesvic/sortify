@@ -14,7 +14,7 @@ import time
 
 import piexif
 import piexif.helper
-from PIL import Image, UnidentifiedImageError
+from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
 PNG_KEY = "keywords"
@@ -39,7 +39,9 @@ def work_file_original(name):
 
 def read_image(path):
     """Opens the file once and returns (format, tags).
-    format is "PNG" or "JPEG" (from the file contents), or None if it isn't one of those."""
+    format is "PNG" or "JPEG" (from the file contents), or None if it isn't one of those.
+    Raises OSError if the file can't be read (e.g. locked by another program): its tags are then
+    unknown, and taking them for "no tags" would make an edit erase them."""
     try:
         with Image.open(path) as img:  # Only reads the header + metadata, not the pixels
             if img.format == "PNG":
@@ -48,8 +50,9 @@ def read_image(path):
                 return "PNG", parse_tags(img.info.get(PNG_KEY))
             if img.format == "JPEG":
                 return "JPEG", _jpeg_tags(img.info.get("exif"))
-    except (UnidentifiedImageError, OSError):
-        pass
+    except OSError as e:
+        if e.errno is not None:  # From the system. Pillow's own errors (not an image, damaged) have none
+            raise
     return None, []
 
 

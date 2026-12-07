@@ -8,7 +8,7 @@ import json
 import os
 import sqlite3
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2: version 1 could have locked images saved as "not an image"
 DB_PATH = os.environ.get("SORTIFY_CACHE_DB") or os.path.join(
     os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Sortify", "cache.db")
 

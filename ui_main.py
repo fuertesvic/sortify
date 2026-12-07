@@ -219,6 +219,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         refresh=True rereads every file instead of trusting the cache."""
         self.cancel_job()
         self.image_tree.reset(folders, search)
+        self.unreadable = 0  # Images the scan couldn't read, for the header
         self.show_tree_view()
         job = ScanJob(folders, search, refresh)
         job.rows_ready.connect(partial(self.on_rows_ready, job))
@@ -294,6 +295,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
                                   else QAbstractItemView.EditTrigger.NoEditTriggers)
 
     def finish_scan(self, job):
+        self.unreadable = job.unreadable
         self.update_header(cancelled=job.is_cancelled())
         self.fit_columns()
         if job.errors:
@@ -417,6 +419,9 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
                 label = "alguna de les etiquetes" if match_any else "totes les etiquetes"
             text += (f"\nResultats de la cerca per a {label}: {', '.join(tags)}"
                      f" ({self.image_tree.rowCount()} imatges)")
+        if self.unreadable:
+            count = "1 imatge no s'ha" if self.unreadable == 1 else f"{self.unreadable} imatges no s'han"
+            text += f"\n{count} pogut llegir (en ús per un altre programa?). Premi F5 per tornar-ho a provar."
         if cancelled:
             text += "\nLectura cancel·lada: la llista és incompleta."
         self.header_label.setText(text)
