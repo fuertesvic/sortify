@@ -26,6 +26,16 @@ Main menu:
 | `Ctrl+F` | Search images by one or more tags |
 | `Ctrl+Q` | Quit |
 
+Recent folders (shown when choosing a folder, once there are any):
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` | Move between folders |
+| `Enter` | Open the folder |
+| `O` | Choose another folder with the system's window |
+| `Delete` | Take the folder off the list (the folder itself isn't touched) |
+| `Esc` | Cancel |
+
 Folder / search view:
 
 | Key | Action |

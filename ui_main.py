@@ -1,15 +1,16 @@
 # Logic regarding the GUI and user interactions
+import json
 import os
 from functools import partial
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QSettings, Qt
 from PyQt6.QtGui import QCursor, QFont, QGuiApplication, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QApplication,
                              QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
                              QMessageBox, QProgressBar, QPushButton, QTableView,
                              QVBoxLayout, QWidget)
 
-from dialog_window import DialogWindow, TagSelectionDialog
+from dialog_window import DialogWindow, FolderDialog, TagSelectionDialog
 from image_tree_model import TAGS_COLUMN, ImageTreeModel
 import cache
 import external_viewer
@@ -18,6 +19,7 @@ from workers import EditJob, ScanJob
 
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 RESIZE_PRECISION = 500  # Rows measured when fitting the columns to their contents
+MAX_RECENT_FOLDERS = 10
 
 
 KEY_NAMES = {"Backspace": "⌫", "Delete": "Supr"}  # As printed on Spanish/Catalan keyboards
@@ -135,7 +137,36 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         self.open_folder(self.image_tree.folder, self.image_tree.search, refresh=True)
 
     def ask_folder(self):
-        return QFileDialog.getExistingDirectory(self, "Seleccioni una carpeta")
+        """Asks for a folder: first from the recent ones, if any, else with the system's window.
+        Returns "" if the user cancels."""
+        # Missing folders are hidden, not forgotten: they may be on an unplugged drive
+        recent = [folder for folder in self.recent_folders() if os.path.isdir(folder)]
+        folder = None
+        if recent:
+            dialog = FolderDialog(recent, self)
+            accepted = dialog.exec() == FolderDialog.DialogCode.Accepted
+            if dialog.removed:
+                self.save_recent_folders([f for f in self.recent_folders() if f not in dialog.removed])
+            if not accepted:
+                return ""
+            folder = dialog.folder
+        if not folder:
+            folder = QFileDialog.getExistingDirectory(self, "Seleccioni una carpeta", recent[0] if recent else "")
+        if folder:
+            others = [f for f in self.recent_folders() if cache.folder_key(f) != cache.folder_key(folder)]
+            self.save_recent_folders([folder] + others)
+        return folder
+
+    def recent_folders(self):
+        """The last folders used, most recent first (kept between sessions)."""
+        try:
+            return json.loads(QSettings("Sortify", "Sortify").value("recent_folders", "[]"))
+        except (TypeError, ValueError):
+            return []  # Damaged setting: start again
+
+    def save_recent_folders(self, folders):
+        # As JSON text, because QSettings doesn't give back lists of 0 or 1 items as lists
+        QSettings("Sortify", "Sortify").setValue("recent_folders", json.dumps(folders[:MAX_RECENT_FOLDERS]))
 
     def ask_tag(self, title, text):
         dialog = DialogWindow(title, text, self)
