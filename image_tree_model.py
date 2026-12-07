@@ -9,7 +9,7 @@ import time
 from PyQt6.QtCore import QAbstractTableModel, QDir, QModelIndex, Qt, pyqtSignal
 
 COLUMNS = ("Fitxer", "Carpeta", "Mida (bytes)", "Darrera modificació", "Etiquetes")
-FOLDER_COLUMN = 1   # The window hides it when there is only one folder
+FOLDER_COLUMN = 1   # The window hides it when all the images are in one folder
 TAGS_COLUMN = 4
 
 
@@ -28,8 +28,9 @@ class ImageTreeModel(QAbstractTableModel):
 
     def __init__(self):
         super().__init__()
-        self.images = []        # [{"folder", "name", "size", "mtime", "tags": [..]}]
+        self.images = []        # [{"root", "folder", "name", "size", "mtime", "tags": [..]}]
         self.folders = []       # One, or several when searching
+        self.subfolders = False # Whether their subfolders are included
         self._folder_names = {}
         self.search = None      # The TagSearch the folders are filtered by, if any
         self._rows = {}         # path -> row, to find a row from a background job's result
@@ -55,7 +56,7 @@ class ImageTreeModel(QAbstractTableModel):
         if column == 0:
             return item["name"]
         if column == FOLDER_COLUMN:
-            return self._folder_names[item["folder"]]
+            return self.folder_text(item)
         if column == 2:
             return item["size"]
         if column == 3:
@@ -83,10 +84,11 @@ class ImageTreeModel(QAbstractTableModel):
         return None
 
     # --- Loading -------------------------------------------------------------
-    def reset(self, folders, search=None):
+    def reset(self, folders, search=None, subfolders=False):
         """Empties the table for other folders (or another search); a ScanJob then fills it."""
         self.beginResetModel()
         self.folders = folders
+        self.subfolders = subfolders
         self._folder_names = folder_names(folders)
         self.search = search
         self.images = []
@@ -105,6 +107,13 @@ class ImageTreeModel(QAbstractTableModel):
         self.endInsertRows()
 
     # --- Helpers -------------------------------------------------------------
+    def folder_text(self, item):
+        """Where an image is, starting from the folder the user chose: Holidays, Holidays/2024..."""
+        name = self._folder_names[item["root"]]
+        if item["folder"] == item["root"]:
+            return name
+        return os.path.join(name, os.path.relpath(item["folder"], item["root"]))
+
     def path(self, row):
         return os.path.join(self.images[row]["folder"], self.images[row]["name"])
 

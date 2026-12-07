@@ -1,6 +1,5 @@
 # Pop-up windows shown on top of the main window.
 import os
-import stat
 import sys
 
 from PyQt6.QtCore import QCollator, QDir, Qt
@@ -9,6 +8,7 @@ from PyQt6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, 
                              QLineEdit, QListWidget, QPushButton, QRadioButton, QVBoxLayout)
 
 from cache import folder_key
+from workers import is_hidden
 
 
 def breakable(path):
@@ -132,7 +132,8 @@ class FolderDialog(QDialog):
 class SearchFoldersDialog(FolderDialog):
     """Like FolderDialog, but lets the user mark several folders. If exec() returns Accepted, chosen
     holds the marked ones, or the highlighted one if none is marked. "Another folder" adds it to the
-    list, marked: pick_folder(start) must ask for it and return "" if the user cancels."""
+    list, marked: pick_folder(start) must ask for it and return "" if the user cancels.
+    include_subfolders() tells whether to search their subfolders too."""
 
     def __init__(self, folders, pick_folder, parent=None):
         super().__init__(folders, parent)
@@ -145,10 +146,16 @@ class SearchFoldersDialog(FolderDialog):
         mark_button = QPushButton("Marca / desmarca [Espai]")  # The list handles the key itself
         mark_button.clicked.connect(self.toggle_current)
         self.buttons.insertWidget(1, mark_button)
+        self.subfolders_box = QCheckBox("Inclou les subcarpetes [S]", self)
+        self.layout().insertWidget(2, self.subfolders_box)  # Between the list and the buttons
+        QShortcut(QKeySequence("S"), self, self.subfolders_box.toggle).setAutoRepeat(False)
         for row in range(self.list.count()):
             self.list.item(row).setCheckState(Qt.CheckState.Unchecked)
         self.list.itemChanged.connect(self.update_open_button)
         self.update_open_button()
+
+    def include_subfolders(self):
+        return self.subfolders_box.isChecked()
 
     def marked(self):
         return [folder for row, folder in enumerate(self.folders)
@@ -198,12 +205,6 @@ class SearchFoldersDialog(FolderDialog):
         self.chosen = self.marked() or ([self.folders[row]] if row >= 0 else [])
         if self.chosen:
             self.accept()
-
-
-def is_hidden(entry):
-    """True if a folder (an os.scandir entry) is hidden: by its name, or by its Windows attributes."""
-    attributes = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)  # Only on Windows
-    return entry.name.startswith(".") or bool(attributes & stat.FILE_ATTRIBUTE_HIDDEN)
 
 
 def subfolders(folder):

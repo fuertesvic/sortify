@@ -12,7 +12,7 @@ It has a GUI which allows the user to:
 ·Select all files in the folder to perform a further action  
 ·Remove a specific tag from a single image  
 ·Remove all tags from the selected image(s)  
-·Search in one or more folders for image(s) containing all, or any, of one or more specific tags.  
+·Search in one or more folders (optionally with their subfolders) for image(s) containing all, or any, of one or more specific tags.  
 
 The user can define tags and add then to img metadata and then perform actions such as searching all images with a specific tag.  
 
@@ -51,6 +51,7 @@ When searching, several folders can be chosen:
 | `Space` | Mark / unmark the folder |
 | `Enter` | Search the marked folders, or the highlighted one if none is marked |
 | `O` | Add another folder to the list |
+| `S` | Include / leave out the subfolders (then only `.png`, `.jpg` and `.jpeg` files are searched) |
 
 Choosing another folder:
 
@@ -93,7 +94,7 @@ some tasks for the future me:
 - [x] Implement searching for images with multiple matching tags (done - 7th dec '26)
 - [x] Allow searching for images with any of several tags (done - 7th dec '26)
 - [x] Allow to the user to search within multiple folders at once (done - 7th dec '26)
-- [ ] Include subfolders in the search   
+- [x] Include subfolders in the search (done - 7th dec '26)   
 - [ ] Allow to create folders based on tags
 - [ ] Make it compatible for other devices
 

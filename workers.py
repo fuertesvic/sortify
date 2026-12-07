@@ -5,18 +5,39 @@
 # Each job opens its own connection to the tag cache (cache.py) for its thread.
 import os
 import sqlite3
+import stat
 import threading
 import time
 from typing import NamedTuple
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
-from cache import TagCache, open_cache
+from cache import TagCache, folder_key, open_cache
 from metadata_manager import is_work_file, read_image, work_file_original
 
 BATCH_SIZE = 200        # Send scanned rows to the window every 200 files...
 BATCH_INTERVAL = 0.1    # ...or every 0.1 s, whichever comes first
-IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg")    # Only to tell whether an unreadable file is an image
+
+
+def has_image_extension(name):
+    """For when opening the file to see what it is isn't possible, or would be too slow."""
+    return name.lower().endswith((".png", ".jpg", ".jpeg"))
+
+
+def is_hidden(entry):
+    """True if a folder (an os.scandir entry) is hidden: by its name, or by its Windows attributes."""
+    attributes = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)  # Only on Windows
+    return entry.name.startswith(".") or bool(attributes & stat.FILE_ATTRIBUTE_HIDDEN)
+
+
+def is_searchable_folder(entry):
+    """True for the subfolders a search goes into: not the hidden ones, nor links to other
+    folders (symbolic links, Windows junctions), which could lead round in circles."""
+    try:
+        is_link = entry.is_symlink() or (hasattr(entry, "is_junction") and entry.is_junction())  # Python 3.12+
+        return not is_link and entry.is_dir() and not is_hidden(entry)
+    except OSError:
+        return False  # Vanished or can't be accessed
 
 
 class TagSearch(NamedTuple):
@@ -70,51 +91,77 @@ class ScanJob(Job):
     """Lists one or more folders and gets the tags of every supported image: from the cache if the
     file's size and modification time haven't changed, otherwise by reading the file (and saving what
     was read). If search (a TagSearch) is given, keeps only the images that match it.
-    refresh=True ignores the cache and reads every file. Rows are sent in batches through rows_ready."""
-    rows_ready = pyqtSignal(list)       # [{"folder", "name", "size", "mtime", "tags"}, ...]
+    refresh=True ignores the cache and reads every file. Rows are sent in batches through rows_ready.
+    subfolders=True includes every level of subfolders, but then only opens files with an image
+    extension: opening everything to see what it is would take too long."""
+    rows_ready = pyqtSignal(list)       # [{"root" (the folder the user chose), "folder", "name", "size", "mtime", "tags"}, ...]
 
-    def __init__(self, folders, search=None, refresh=False):
+    def __init__(self, folders, search=None, refresh=False, subfolders=False):
         super().__init__()
         self.folders = folders
         self.search = search
         self.refresh = refresh
-        self.errors = {}                # folder -> error, for the folders that can't be read
+        self.subfolders = subfolders
+        self.errors = {}                # folder -> error, for the chosen folders that can't be read
+        self.unreadable_folders = 0     # Subfolders that can't be read
         self.unreadable = 0             # Images that couldn't be read (e.g. locked by another program)
         self.files_read = 0             # How many files had to be opened (the rest came from the cache)
         self.leftovers_removed = 0      # Temporary/backup files of interrupted saves deleted
         self.done = self.total = 0      # Files, counting every folder
+        self.batch = []                 # Rows not sent yet
+        self.last_emit = time.monotonic()
 
     def work(self):
         listed = []                     # List every folder first, to know the total for the progress bar
-        for folder in self.folders:
-            if self.is_cancelled():
-                return
-            try:
-                # scandir gives size/mtime with the listing (free on Windows), no extra call per file
-                with os.scandir(folder) as entries:
+        seen = set()                    # So a folder inside another chosen one isn't scanned twice
+        for root in self.folders:
+            pending = [root]
+            while pending:
+                if self.is_cancelled():
+                    return
+                folder = pending.pop()
+                if folder_key(folder) in seen:
+                    continue
+                seen.add(folder_key(folder))
+                try:
+                    # scandir gives size/mtime with the listing (free on Windows), no extra call per file
+                    with os.scandir(folder) as scan:
+                        entries = sorted(scan, key=lambda e: e.name)
                     all_files = [e for e in entries if e.is_file()]
-            except OSError as e:
-                self.errors[folder] = e
-                continue
-            files = sorted((e for e in all_files if not is_work_file(e.name)), key=lambda e: e.name)
-            self.remove_leftovers(all_files)
-            listed.append((folder, files))
-            self.total += len(files)
-        for folder, files in listed:
+                except OSError as e:
+                    if folder == root:
+                        self.errors[root] = e
+                    else:
+                        self.unreadable_folders += 1
+                    continue
+                self.remove_leftovers(all_files)
+                files = [e for e in all_files if not is_work_file(e.name)]
+                if self.subfolders:
+                    files = [e for e in files if has_image_extension(e.name)]
+                    pending += reversed([e.path for e in entries if is_searchable_folder(e)])
+                listed.append((root, folder, files))
+                self.total += len(files)
+        for root, folder, files in listed:
             if self.is_cancelled():
-                return
-            self.scan_folder(folder, files)
+                break
+            self.scan_folder(root, folder, files)
+        self.send_rows()
 
-    def scan_folder(self, folder, files):
+    def send_rows(self):
+        if self.batch:
+            self.rows_ready.emit(self.batch)
+            self.batch = []
+
+    def scan_folder(self, root, folder, files):
         known = self.cached(TagCache.folder_rows, folder, default={})
-        batch, to_save, last_emit = [], [], time.monotonic()
+        to_save = []
         for entry in files:
             if self.is_cancelled():
                 break
             saved = known.pop(entry.name, None)
             try:
-                stat = entry.stat()
-                if saved and not self.refresh and saved[:2] == (stat.st_size, stat.st_mtime_ns):
+                info = entry.stat()
+                if saved and not self.refresh and saved[:2] == (info.st_size, info.st_mtime_ns):
                     fmt, tags = saved[2], saved[3]
                 else:
                     self.files_read += 1
@@ -124,33 +171,31 @@ class ScanJob(Job):
                         raise  # Can't be read now: don't save anything, so the next scan tries again
                     except Exception:
                         fmt, tags = None, []  # Corrupt image: remember to skip it until the file changes
-                    to_save.append((entry.name, stat.st_size, stat.st_mtime_ns, fmt, tags))
+                    to_save.append((entry.name, info.st_size, info.st_mtime_ns, fmt, tags))
             except FileNotFoundError:
                 fmt = None  # Deleted since the folder was listed
             except OSError:
                 fmt = None
-                self.unreadable += entry.name.lower().endswith(IMAGE_EXTENSIONS)
+                self.unreadable += has_image_extension(entry.name)
             if fmt and not (self.search and not self.search.matches(tags)):
-                batch.append({"folder": folder, "name": entry.name, "size": stat.st_size,
-                              "mtime": stat.st_mtime, "tags": tags})
+                self.batch.append({"root": root, "folder": folder, "name": entry.name,
+                                   "size": info.st_size, "mtime": info.st_mtime, "tags": tags})
             self.done += 1
             now = time.monotonic()
-            if (len(batch) >= BATCH_SIZE or len(to_save) >= BATCH_SIZE
-                    or now - last_emit >= BATCH_INTERVAL or self.done == self.total):
-                if batch:
-                    self.rows_ready.emit(batch)
-                    batch = []
+            if (len(self.batch) >= BATCH_SIZE or len(to_save) >= BATCH_SIZE
+                    or now - self.last_emit >= BATCH_INTERVAL or self.done == self.total):
+                self.send_rows()
                 if to_save:
                     self.cached(TagCache.save, folder, to_save)
                     to_save = []
                 self.progress.emit(self.done, self.total)
-                last_emit = now
-        if batch:
-            self.rows_ready.emit(batch)
+                self.last_emit = now
         if to_save:
             self.cached(TagCache.save, folder, to_save)
-        if not self.is_cancelled() and known:
-            self.cached(TagCache.remove, folder, list(known))  # Files no longer in the folder
+        # What is left is no longer in the folder, except for the files a subfolder search skips
+        gone = [name for name in known if not self.subfolders or has_image_extension(name)]
+        if not self.is_cancelled() and gone:
+            self.cached(TagCache.remove, folder, gone)
 
     def remove_leftovers(self, all_files):
         """Deletes temporary/backup files left by a save that was interrupted (crash, power cut),

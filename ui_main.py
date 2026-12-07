@@ -21,6 +21,7 @@ from workers import EditJob, ScanJob, TagSearch
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 RESIZE_PRECISION = 500  # Rows measured when fitting the columns to their contents
 MAX_RECENT_FOLDERS = 10
+READING_TEXT = "Llegint imatges..."
 
 
 KEY_NAMES = {"Backspace": "⌫", "Delete": "Supr"}  # As printed on Spanish/Catalan keyboards
@@ -131,14 +132,15 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         tags = parse_tags(dialog.get_user_input())
         if not tags:
             return
-        folders = self.ask_folders()
+        folders, subfolders = self.ask_folders()
         if folders:
-            self.open_folders(folders, search=TagSearch(tags, dialog.match_any()))
+            self.open_folders(folders, search=TagSearch(tags, dialog.match_any()), subfolders=subfolders)
 
     def refresh_folder(self):
         """Rereads every file of the folders on screen, for changes the cache can't notice
         (another program changing tags but keeping the file's size and modification time)."""
-        self.open_folders(self.image_tree.folders, self.image_tree.search, refresh=True)
+        self.open_folders(self.image_tree.folders, self.image_tree.search, refresh=True,
+                          subfolders=self.image_tree.subfolders)
 
     def ask_folder(self):
         """Asks for a folder: first from the recent ones, if any, then from all of them.
@@ -160,20 +162,20 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
 
     def ask_folders(self):
         """Asks for the folders to search: any of the recent ones and others the user adds.
-        Returns [] if the user cancels."""
+        Returns them and whether to include their subfolders ([], False if the user cancels)."""
         recent = self.existing_recent_folders()
         dialog = SearchFoldersDialog(recent, self.pick_folder, self)
         if not recent:  # Nothing to choose from yet: start by adding one
             folder = self.pick_folder()
             if not folder:
-                return []
+                return [], False
             dialog.add_folder(folder)
         accepted = dialog.exec() == SearchFoldersDialog.DialogCode.Accepted
         self.forget_folders(dialog.removed)
         if not accepted:
-            return []
+            return [], False
         self.remember_folders(dialog.chosen)
-        return dialog.chosen
+        return dialog.chosen, dialog.include_subfolders()
 
     def pick_folder(self, start=None):
         """Asks for any folder, opening next to start. The system's window is only used if the
@@ -214,16 +216,17 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
             return dialog.get_user_input()
         return ""
 
-    def open_folders(self, folders, search=None, refresh=False):
+    def open_folders(self, folders, search=None, refresh=False, subfolders=False):
         """Shows the (empty) folder view straight away and fills it from a background scan.
         refresh=True rereads every file instead of trusting the cache."""
         self.cancel_job()
-        self.image_tree.reset(folders, search)
-        self.unreadable = 0  # Images the scan couldn't read, for the header
+        self.image_tree.reset(folders, search, subfolders)
+        self.unreadable = self.unreadable_folders = 0  # What the scan couldn't read, for the header
         self.show_tree_view()
-        job = ScanJob(folders, search, refresh)
+        job = ScanJob(folders, search, refresh, subfolders)
         job.rows_ready.connect(partial(self.on_rows_ready, job))
-        self.start_job(job, "scan", "Llegint imatges...", partial(self.finish_scan, job))
+        text = "Buscant subcarpetes..." if subfolders else READING_TEXT
+        self.start_job(job, "scan", text, partial(self.finish_scan, job))
 
     # --- Background jobs -----------------------------------------------------
     # Every handler below receives its job and ignores it if it is no longer the current one:
@@ -271,6 +274,8 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         if job is self.job:
             self.progress_bar.setRange(0, total)
             self.progress_bar.setValue(done)
+            if isinstance(job, ScanJob) and not job.is_cancelled():
+                self.progress_label.setText(READING_TEXT)  # It has finished looking for subfolders
 
     def on_job_finished(self, job, on_finished):
         job.wait()  # The thread is ending: returns at once
@@ -295,7 +300,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
                                   else QAbstractItemView.EditTrigger.NoEditTriggers)
 
     def finish_scan(self, job):
-        self.unreadable = job.unreadable
+        self.unreadable, self.unreadable_folders = job.unreadable, job.unreadable_folders
         self.update_header(cancelled=job.is_cancelled())
         self.fit_columns()
         if job.errors:
@@ -328,7 +333,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
 
         self.view = QTableView()
         self.view.setModel(self.image_tree)
-        self.view.setColumnHidden(FOLDER_COLUMN, len(self.image_tree.folders) == 1)
+        self.view.setColumnHidden(FOLDER_COLUMN, len(self.image_tree.folders) == 1 and not self.image_tree.subfolders)
         self.view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)  # Multiple selection
         self.view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)  # Select whole rows
         header = self.view.horizontalHeader()
@@ -411,6 +416,8 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
     def update_header(self, cancelled=False):
         folders = [breakable(QDir.toNativeSeparators(folder)) for folder in self.image_tree.folders]
         text = f"Carpeta: {folders[0]}" if len(folders) == 1 else f"Carpetes ({len(folders)}): {' · '.join(folders)}"
+        if self.image_tree.subfolders:
+            text += " (amb subcarpetes)"
         if self.image_tree.search:
             tags, match_any = self.image_tree.search
             if len(tags) == 1:
@@ -422,6 +429,9 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         if self.unreadable:
             count = "1 imatge no s'ha" if self.unreadable == 1 else f"{self.unreadable} imatges no s'han"
             text += f"\n{count} pogut llegir (en ús per un altre programa?). Premi F5 per tornar-ho a provar."
+        if self.unreadable_folders:
+            count = "1 subcarpeta no s'ha" if self.unreadable_folders == 1 else f"{self.unreadable_folders} subcarpetes no s'han"
+            text += f"\n{count} pogut obrir."
         if cancelled:
             text += "\nLectura cancel·lada: la llista és incompleta."
         self.header_label.setText(text)
