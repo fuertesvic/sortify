@@ -91,7 +91,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         browse_btn = QPushButton("Navegar una carpeta: consultar / afegir / eliminar etiquetes")
-        search_btn = QPushButton("Fer una cerca d'imatges que continguin una etiqueta concreta")
+        search_btn = QPushButton("Fer una cerca d'imatges que continguin una o més etiquetes")
         exit_btn = QPushButton("Surt del programa")
 
         vbox.addWidget(title_label, alignment=Qt.AlignmentFlag.AlignHCenter)
@@ -120,13 +120,14 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
             self.open_folder(folder)
 
     def search_images_with_tag(self):
-        """Asks for a tag and a folder, then shows only the images that have that tag."""
-        tag = self.ask_tag("Cerca", "Introdueixi l'etiqueta a cercar:")
-        if not tag:
+        """Asks for one or more tags and a folder, then shows only the images that have all of them."""
+        tags = parse_tags(self.ask_tag(
+            "Cerca", "Introdueixi l'etiqueta a cercar\n(separi-les amb comes per cercar imatges que les tinguin totes):"))
+        if not tags:
             return
         folder = self.ask_folder()
         if folder:
-            self.open_folder(folder, search=tag)
+            self.open_folder(folder, search=tags)
 
     def refresh_folder(self):
         """Rereads every file of the folder on screen, for changes the cache can't notice
@@ -334,7 +335,8 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
     def update_header(self, cancelled=False):
         text = f"Carpeta: {self.image_tree.folder}"
         if self.image_tree.search:
-            text += (f"\nResultats de la cerca per a l'etiqueta: {self.image_tree.search}"
+            label = "l'etiqueta" if len(self.image_tree.search) == 1 else "les etiquetes"
+            text += (f"\nResultats de la cerca per a {label}: {', '.join(self.image_tree.search)}"
                      f" ({self.image_tree.rowCount()} imatges)")
         if cancelled:
             text += "\nLectura cancel·lada: la llista és incompleta."
@@ -405,7 +407,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
             self.image_tree.set_tags(row, tags, size, mtime)
 
     def finish_edit(self, job, on_success):
-        self.image_tree.drop_non_matching()  # In search mode, hide images that lost the tag
+        self.image_tree.drop_non_matching()  # In search mode, hide images that lost a searched tag
         self.update_header()
         if job.is_cancelled():
             QMessageBox.information(

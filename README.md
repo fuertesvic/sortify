@@ -12,7 +12,7 @@ It has a GUI which allows the user to:
 ·Select all files in the folder to perform a further action  
 ·Remove a specific tag from a single image  
 ·Remove all tags from the selected image(s)  
-·Search in a specific folder for image(s) containing a specific tag.  
+·Search in a specific folder for image(s) containing one or more specific tags (all of them).  
 
 The user can define tags and add then to img metadata and then perform actions such as searching all images with a specific tag.  
 
@@ -23,7 +23,7 @@ Main menu:
 | Key | Action |
 |---|---|
 | `O` | Browse a folder |
-| `Ctrl+F` | Search images by tag |
+| `Ctrl+F` | Search images by one or more tags |
 | `Ctrl+Q` | Quit |
 
 Folder / search view:
@@ -53,7 +53,8 @@ some tasks for the future me:
 - [x] Allow the user to open images from within the App (done - 4th dec '26)
 - [x] Add keybindings (done - 4th dec '26)
 - [x] Add inline editing of tags (done - 4th dec '26)  
-- [ ] Implement searching for images with multiple matching tags
+- [x] Implement searching for images with multiple matching tags (done - 7th dec '26)
+- [ ] Allow searching for images with any of several tags (currently: all of them)
 - [ ] Allow to the user to search within multiple folders at once   
 - [ ] Allow to create folders based on tags
 - [ ] Make it compatible for other devices

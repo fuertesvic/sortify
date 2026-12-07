@@ -17,10 +17,9 @@ BATCH_SIZE = 200        # Send scanned rows to the window every 200 files...
 BATCH_INTERVAL = 0.1    # ...or every 0.1 s, whichever comes first
 
 
-def has_tag(tags, tag):
-    """True if tag is in tags, ignoring case and surrounding spaces."""
-    tag = tag.strip().lower()
-    return any(t.lower() == tag for t in tags)
+def has_all_tags(tags, wanted):
+    """True if every wanted tag is in tags, ignoring case."""
+    return {t.lower() for t in wanted} <= {t.lower() for t in tags}
 
 
 class Job(QThread):
@@ -61,8 +60,8 @@ class Job(QThread):
 class ScanJob(Job):
     """Lists a folder and gets the tags of every supported image: from the cache if the file's
     size and modification time haven't changed, otherwise by reading the file (and saving what
-    was read). If search is given, keeps only the images that have that tag. refresh=True ignores
-    the cache and reads every file. Rows are sent in batches through rows_ready."""
+    was read). If search (a list of tags) is given, keeps only the images that have all of them.
+    refresh=True ignores the cache and reads every file. Rows are sent in batches through rows_ready."""
     rows_ready = pyqtSignal(list)       # [{"name", "size", "mtime", "tags"}, ...]
 
     def __init__(self, folder, search=None, refresh=False):
@@ -105,7 +104,7 @@ class ScanJob(Job):
                     to_save.append((entry.name, stat.st_size, stat.st_mtime_ns, fmt, tags))
             except OSError:
                 fmt = None  # File vanished or can't be accessed: skip it
-            if fmt and not (self.search and not has_tag(tags, self.search)):
+            if fmt and not (self.search and not has_all_tags(tags, self.search)):
                 batch.append({"name": entry.name, "size": stat.st_size,
                               "mtime": stat.st_mtime, "tags": tags})
             now = time.monotonic()
