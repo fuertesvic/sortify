@@ -5,7 +5,7 @@ from functools import partial
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QCursor, QFont, QGuiApplication, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QApplication,
-                             QFileDialog, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
+                             QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
                              QMessageBox, QProgressBar, QPushButton, QTableView,
                              QVBoxLayout, QWidget)
 
@@ -20,13 +20,25 @@ ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 RESIZE_PRECISION = 500  # Rows measured when fitting the columns to their contents
 
 
+KEY_NAMES = {"Backspace": "⌫", "Delete": "Supr"}  # As printed on Spanish/Catalan keyboards
+
+# Hint bar under the folder view's buttons, for the keys that have no button
+HINT_BROWSING = ("↑↓ moure · Shift+↑↓ seleccionar · Enter / doble clic: obrir · "
+                 "T amb una imatge o doble clic a Etiquetes: editar etiquetes")
+HINT_EDITING = "Enter desa · Esc cancel·la · separi les etiquetes amb comes"
+
+
+def show_key(button, key):
+    """Adds the key that presses the button to its label: "Refresca [F5]"."""
+    button.setText(f"{button.text()} [{KEY_NAMES.get(key, key)}]")
+
+
 def add_shortcuts(button, *keys):
-    """Gives a button keyboard shortcuts, listed in its tooltip. They press the button,
+    """Gives a button keyboard shortcuts, shown in its label. They press the button,
     so they do nothing while it is disabled (animateClick ignores disabled buttons)."""
     for key in keys:
         QShortcut(QKeySequence(key), button, button.animateClick)
-    names = ", ".join(QKeySequence(key).toString(QKeySequence.SequenceFormat.NativeText) for key in keys)
-    button.setToolTip(f"Drecera: {names}")
+        show_key(button, key)
 
 
 class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
@@ -34,6 +46,8 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         super().__init__()
         self.image_tree = ImageTreeModel()
         self.image_tree.tags_edited.connect(self.on_tags_edited)
+        self.hint_label = None  # The folder view's hint bar (None on the main menu)
+        QApplication.instance().focusChanged.connect(self.update_hint)
         self.view = None
         self.job = None         # The background job the window is showing, if any
         self.running = []       # Every job whose thread may still be running (incl. cancelled ones)
@@ -96,6 +110,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         add_shortcuts(exit_btn, "Ctrl+Q")
 
         self.view = None
+        self.hint_label = None
         self.setCentralWidget(central_widget)  # Qt deletes the previous screen
 
     def browse_folder(self):
@@ -262,43 +277,59 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         self.cancel_button = QPushButton("Cancel·la")
         self.cancel_button.clicked.connect(self.cancel_from_button)
         self.cancel_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Keep the arrow keys on the table
-        self.cancel_button.setToolTip("Drecera: Esc")  # See on_escape
+        show_key(self.cancel_button, "Esc")  # See on_escape
         progress_layout.addWidget(self.progress_label)
         progress_layout.addWidget(self.progress_bar, stretch=1)
         progress_layout.addWidget(self.cancel_button)
         self.progress_row.hide()
         layout.addWidget(self.progress_row)
 
-        def make_button(text, slot, *keys):
+        def make_button(row, text, slot, *keys):
             button = QPushButton(text)
             button.clicked.connect(slot)
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Clicking it leaves the arrow keys on the table
             if keys:
                 add_shortcuts(button, *keys)
-            button_row.addWidget(button)
+            row.addWidget(button)
             return button
 
-        button_row = QHBoxLayout()
-        self.edit_buttons = [make_button("Afegeix etiqueta", self.add_tag_to_selected)]
-        self.edit_buttons[0].setToolTip("Drecera: T (amb diverses imatges seleccionades)")  # See on_tag_key
-        self.nav_buttons = [make_button("Selecciona tots", self.view.selectAll)]  # Ctrl+A: built into the table
-        self.edit_buttons += [
-            make_button("Esborra una o més etiquetes d'una sola imatge", self.remove_some_tags_of_selected,
-                        "Backspace"),
-            make_button("Esborra totes les etiquetes d'imatges seleccionades", self.remove_tags_of_selected,
-                        "Delete"),
+        # Two rows, so the window can stay narrow: tag actions on top, navigation below
+        tag_row, nav_row = QHBoxLayout(), QHBoxLayout()
+        self.edit_buttons = [
+            make_button(tag_row, "Afegeix etiqueta", self.add_tag_to_selected),
+            make_button(tag_row, "Esborra una o més etiquetes d'una sola imatge",
+                        self.remove_some_tags_of_selected, "Backspace"),
+            make_button(tag_row, "Esborra totes les etiquetes d'imatges seleccionades",
+                        self.remove_tags_of_selected, "Delete"),
         ]
-        self.nav_buttons += [
-            make_button("Refresca", self.refresh_folder, "F5"),
-            make_button("Torna al Menú principal", self.init_UI),
+        show_key(self.edit_buttons[0], "T")  # See on_tag_key
+        self.nav_buttons = [
+            make_button(nav_row, "Selecciona tots", self.view.selectAll),
+            make_button(nav_row, "Refresca", self.refresh_folder, "F5"),
+            make_button(nav_row, "Torna al Menú principal", self.init_UI),
         ]
-        self.nav_buttons[-1].setToolTip("Drecera: Esc")  # See on_escape
-        layout.addLayout(button_row)
+        show_key(self.nav_buttons[0], "Ctrl+A")  # Built into the table
+        show_key(self.nav_buttons[-1], "Esc")  # See on_escape
+        layout.addLayout(tag_row)
+        layout.addLayout(nav_row)
+
+        self.hint_label = QLabel(HINT_BROWSING)
+        self.hint_label.setStyleSheet("color: gray; font-size: 9pt;")
+        self.hint_label.setWordWrap(True)
+        layout.addWidget(self.hint_label)
         QShortcut(QKeySequence("Esc"), widget, self.on_escape)  # Dies with this screen
         QShortcut(QKeySequence("T"), widget, self.on_tag_key)
 
         self.setCentralWidget(widget)
         self.view.setFocus()  # Arrow keys move through the images straight away
+
+    def update_hint(self, old, new):
+        """Keeps the hint bar in step with what the keys do: the inline tag editor
+        has its own keys while it has the focus."""
+        if self.hint_label is None:
+            return
+        editing = isinstance(new, QLineEdit) and self.view.isAncestorOf(new)
+        self.hint_label.setText(HINT_EDITING if editing else HINT_BROWSING)
 
     def update_header(self, cancelled=False):
         text = f"Carpeta: {self.image_tree.folder}"
