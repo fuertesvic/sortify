@@ -343,8 +343,10 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         self.header_label.setText(text)
 
     def fit_columns(self):
-        """Fits the columns to their contents (measuring up to RESIZE_PRECISION rows)."""
-        self.view.resizeColumnsToContents()
+        """Fits the columns to their contents (measuring up to RESIZE_PRECISION rows), except the
+        tags: as the last column they fill the rest of the window, and fitting them would undo that."""
+        for column in range(TAGS_COLUMN):
+            self.view.resizeColumnToContents(column)
 
     def selected_rows(self):
         return sorted({index.row() for index in self.view.selectionModel().selectedRows()})
