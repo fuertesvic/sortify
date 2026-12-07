@@ -8,8 +8,6 @@ import time
 
 from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt, pyqtSignal
 
-from workers import has_all_tags
-
 COLUMNS = ("Fitxer", "Mida (bytes)", "Darrera modificació", "Etiquetes")
 TAGS_COLUMN = 3
 
@@ -23,7 +21,7 @@ class ImageTreeModel(QAbstractTableModel):
         super().__init__()
         self.images = []        # [{"name", "size", "mtime", "tags": [..]}]
         self.folder = None
-        self.search = None      # Tags the current folder is filtered by (a list), if any
+        self.search = None      # The TagSearch the current folder is filtered by, if any
         self._rows = {}         # name -> row, to find a row from a background job's result
 
     # --- Required Qt methods -------------------------------------------------
@@ -109,11 +107,11 @@ class ImageTreeModel(QAbstractTableModel):
         self.dataChanged.emit(self.index(row, 0), self.index(row, len(COLUMNS) - 1))
 
     def drop_non_matching(self):
-        """In search mode, removes the rows that no longer have all the searched tags."""
+        """In search mode, removes the rows that no longer match the search."""
         if not self.search:
             return
         for row in reversed(range(len(self.images))):
-            if not has_all_tags(self.images[row]["tags"], self.search):
+            if not self.search.matches(self.images[row]["tags"]):
                 self.beginRemoveRows(QModelIndex(), row, row)
                 del self.images[row]
                 self.endRemoveRows()

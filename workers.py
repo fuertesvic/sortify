@@ -7,6 +7,7 @@ import os
 import sqlite3
 import threading
 import time
+from typing import NamedTuple
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
@@ -17,9 +18,16 @@ BATCH_SIZE = 200        # Send scanned rows to the window every 200 files...
 BATCH_INTERVAL = 0.1    # ...or every 0.1 s, whichever comes first
 
 
-def has_all_tags(tags, wanted):
-    """True if every wanted tag is in tags, ignoring case."""
-    return {t.lower() for t in wanted} <= {t.lower() for t in tags}
+class TagSearch(NamedTuple):
+    """What the user searched for: images with all of these tags, or with any of them."""
+    tags: list
+    match_any: bool = False
+
+    def matches(self, image_tags):
+        """True if an image with image_tags is a result of this search, ignoring case."""
+        wanted = {t.lower() for t in self.tags}
+        found = wanted & {t.lower() for t in image_tags}
+        return bool(found) if self.match_any else found == wanted
 
 
 class Job(QThread):
@@ -60,7 +68,7 @@ class Job(QThread):
 class ScanJob(Job):
     """Lists a folder and gets the tags of every supported image: from the cache if the file's
     size and modification time haven't changed, otherwise by reading the file (and saving what
-    was read). If search (a list of tags) is given, keeps only the images that have all of them.
+    was read). If search (a TagSearch) is given, keeps only the images that match it.
     refresh=True ignores the cache and reads every file. Rows are sent in batches through rows_ready."""
     rows_ready = pyqtSignal(list)       # [{"name", "size", "mtime", "tags"}, ...]
 
@@ -104,7 +112,7 @@ class ScanJob(Job):
                     to_save.append((entry.name, stat.st_size, stat.st_mtime_ns, fmt, tags))
             except OSError:
                 fmt = None  # File vanished or can't be accessed: skip it
-            if fmt and not (self.search and not has_all_tags(tags, self.search)):
+            if fmt and not (self.search and not self.search.matches(tags)):
                 batch.append({"name": entry.name, "size": stat.st_size,
                               "mtime": stat.st_mtime, "tags": tags})
             now = time.monotonic()

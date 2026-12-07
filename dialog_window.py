@@ -6,7 +6,7 @@ import sys
 from PyQt6.QtCore import QCollator, QDir, Qt
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
-                             QLineEdit, QListWidget, QPushButton, QVBoxLayout)
+                             QLineEdit, QListWidget, QPushButton, QRadioButton, QVBoxLayout)
 
 
 class DialogWindow(QDialog):
@@ -37,6 +37,26 @@ class DialogWindow(QDialog):
 
     def get_user_input(self):
         return self.user_input
+
+
+class SearchDialog(DialogWindow):
+    """Asks for the tags to search for, and whether the images must have all of them or any
+    (match_any). Up/Down switch between the two without leaving the text box."""
+
+    def __init__(self, parent=None):
+        super().__init__("Cerca", "Introdueixi una o més etiquetes, separades amb comes:", parent)
+        self.all_button = QRadioButton("Imatges que les tinguin totes", self)
+        self.any_button = QRadioButton("Imatges que en tinguin alguna", self)
+        self.all_button.setChecked(True)
+        hint_label = QLabel("↑↓ canviar l'opció · Enter cercar · Esc cancel·la", self)
+        hint_label.setStyleSheet("color: gray; font-size: 9pt;")
+        for position, widget in enumerate((self.all_button, self.any_button, hint_label), 2):
+            self.layout().insertWidget(position, widget)  # Between the text box and the buttons
+        for key, button in (("Up", self.all_button), ("Down", self.any_button)):
+            QShortcut(QKeySequence(key), self.line_edit, button.click, context=Qt.ShortcutContext.WidgetShortcut)
+
+    def match_any(self):
+        return self.any_button.isChecked()
 
 
 class FolderDialog(QDialog):

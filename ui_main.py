@@ -10,12 +10,12 @@ from PyQt6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QApplicat
                              QMessageBox, QProgressBar, QPushButton, QTableView,
                              QVBoxLayout, QWidget)
 
-from dialog_window import DialogWindow, FolderBrowser, FolderDialog, TagSelectionDialog
+from dialog_window import DialogWindow, FolderBrowser, FolderDialog, SearchDialog, TagSelectionDialog
 from image_tree_model import TAGS_COLUMN, ImageTreeModel
 import cache
 import external_viewer
 from metadata_manager import add_tags, parse_tags, remove_tags, replace_tags
-from workers import EditJob, ScanJob
+from workers import EditJob, ScanJob, TagSearch
 
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 RESIZE_PRECISION = 500  # Rows measured when fitting the columns to their contents
@@ -122,14 +122,17 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
             self.open_folder(folder)
 
     def search_images_with_tag(self):
-        """Asks for one or more tags and a folder, then shows only the images that have all of them."""
-        tags = parse_tags(self.ask_tag(
-            "Cerca", "Introdueixi l'etiqueta a cercar\n(separi-les amb comes per cercar imatges que les tinguin totes):"))
+        """Asks for one or more tags and a folder, then shows only the images that have
+        all of them, or any of them if the user says so."""
+        dialog = SearchDialog(self)
+        if dialog.exec() != SearchDialog.DialogCode.Accepted:
+            return
+        tags = parse_tags(dialog.get_user_input())
         if not tags:
             return
         folder = self.ask_folder()
         if folder:
-            self.open_folder(folder, search=tags)
+            self.open_folder(folder, search=TagSearch(tags, dialog.match_any()))
 
     def refresh_folder(self):
         """Rereads every file of the folder on screen, for changes the cache can't notice
@@ -370,8 +373,12 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
     def update_header(self, cancelled=False):
         text = f"Carpeta: {self.image_tree.folder}"
         if self.image_tree.search:
-            label = "l'etiqueta" if len(self.image_tree.search) == 1 else "les etiquetes"
-            text += (f"\nResultats de la cerca per a {label}: {', '.join(self.image_tree.search)}"
+            tags, match_any = self.image_tree.search
+            if len(tags) == 1:
+                label = "l'etiqueta"
+            else:
+                label = "alguna de les etiquetes" if match_any else "totes les etiquetes"
+            text += (f"\nResultats de la cerca per a {label}: {', '.join(tags)}"
                      f" ({self.image_tree.rowCount()} imatges)")
         if cancelled:
             text += "\nLectura cancel·lada: la llista és incompleta."
@@ -444,7 +451,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
             self.image_tree.set_tags(row, tags, size, mtime)
 
     def finish_edit(self, job, on_success):
-        self.image_tree.drop_non_matching()  # In search mode, hide images that lost a searched tag
+        self.image_tree.drop_non_matching()  # In search mode, hide images that no longer match
         self.update_header()
         if job.is_cancelled():
             QMessageBox.information(

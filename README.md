@@ -12,7 +12,7 @@ It has a GUI which allows the user to:
 ·Select all files in the folder to perform a further action  
 ·Remove a specific tag from a single image  
 ·Remove all tags from the selected image(s)  
-·Search in a specific folder for image(s) containing one or more specific tags (all of them).  
+·Search in a specific folder for image(s) containing all, or any, of one or more specific tags.  
 
 The user can define tags and add then to img metadata and then perform actions such as searching all images with a specific tag.  
 
@@ -25,6 +25,14 @@ Main menu:
 | `O` | Browse a folder |
 | `Ctrl+F` | Search images by one or more tags |
 | `Ctrl+Q` | Quit |
+
+Search dialog:
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` | Images with all of the tags / with any of them |
+| `Enter` | Search |
+| `Esc` | Cancel |
 
 Recent folders (shown when choosing a folder, once there are any):
 
@@ -75,7 +83,7 @@ some tasks for the future me:
 - [x] Add keybindings (done - 4th dec '26)
 - [x] Add inline editing of tags (done - 4th dec '26)  
 - [x] Implement searching for images with multiple matching tags (done - 7th dec '26)
-- [ ] Allow searching for images with any of several tags (currently: all of them)
+- [x] Allow searching for images with any of several tags (done - 7th dec '26)
 - [ ] Allow to the user to search within multiple folders at once   
 - [ ] Allow to create folders based on tags
 - [ ] Make it compatible for other devices
