@@ -134,7 +134,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
             return
         folders, subfolders = self.ask_folders()
         if folders:
-            self.open_folders(folders, search=TagSearch(tags, dialog.match_any()), subfolders=subfolders)
+            self.open_folders(folders, search=TagSearch(tags, dialog.match_any(), dialog.exact()), subfolders=subfolders)
 
     def refresh_folder(self):
         """Rereads every file of the folders on screen, for changes the cache can't notice
@@ -419,11 +419,11 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         if self.image_tree.subfolders:
             text += " (amb subcarpetes)"
         if self.image_tree.search:
-            tags, match_any = self.image_tree.search
+            tags, match_any, exact = self.image_tree.search
             if len(tags) == 1:
-                label = "l'etiqueta"
+                label = "l'etiqueta" + (" exacta" if exact else "")
             else:
-                label = "alguna de les etiquetes" if match_any else "totes les etiquetes"
+                label = ("alguna de les etiquetes" if match_any else "totes les etiquetes") + (" exactes" if exact else "")
             text += (f"\nResultats de la cerca per a {label}: {', '.join(tags)}"
                      f" ({self.image_tree.rowCount()} imatges)")
         if self.unreadable:

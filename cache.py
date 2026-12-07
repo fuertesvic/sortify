@@ -41,7 +41,7 @@ def folder_key(folder):
 
 
 def tag_key(tag):
-    return tag.strip().lower()  # Same comparison as workers.TagSearch
+    return tag.strip().lower()  # Same comparison as an exact workers.TagSearch
 
 
 def prepare(path=DB_PATH):

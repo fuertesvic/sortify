@@ -4,6 +4,7 @@
 # A job stops between files when cancelled, never in the middle of a write.
 # Each job opens its own connection to the tag cache (cache.py) for its thread.
 import os
+import re
 import sqlite3
 import stat
 import threading
@@ -41,15 +42,22 @@ def is_searchable_folder(entry):
 
 
 class TagSearch(NamedTuple):
-    """What the user searched for: images with all of these tags, or with any of them."""
+    """What the user searched for: images with all of these tags, or with any of them.
+    Unless exact, the start of any word of a tag is enough: "tag" finds tag1 and "my tag"."""
     tags: list
     match_any: bool = False
+    exact: bool = False
 
     def matches(self, image_tags):
         """True if an image with image_tags is a result of this search, ignoring case."""
-        wanted = {t.lower() for t in self.tags}
-        found = wanted & {t.lower() for t in image_tags}
-        return bool(found) if self.match_any else found == wanted
+        image_tags = [tag.lower() for tag in image_tags]
+        found = (any(self.same(wanted.lower(), tag) for tag in image_tags) for wanted in self.tags)
+        return any(found) if self.match_any else all(found)
+
+    def same(self, wanted, tag):
+        if self.exact:
+            return wanted == tag
+        return re.search(r"(?<!\w)" + re.escape(wanted), tag) is not None  # No letter or digit just before
 
 
 class Job(QThread):

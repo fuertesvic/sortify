@@ -2,8 +2,8 @@
 import os
 import sys
 
-from PyQt6.QtCore import QCollator, QDir, Qt
-from PyQt6.QtGui import QKeySequence, QShortcut
+from PyQt6.QtCore import QCollator, QDir, QPointF, QRectF, Qt
+from PyQt6.QtGui import QAction, QFont, QIcon, QKeySequence, QPainter, QPalette, QPen, QPixmap, QShortcut
 from PyQt6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
                              QLineEdit, QListWidget, QPushButton, QRadioButton, QVBoxLayout)
 
@@ -46,21 +46,60 @@ class DialogWindow(QDialog):
         return self.user_input
 
 
+def exact_icon(palette, on):
+    """The "exact tag" icon: an underlined "ab", on a highlighted background when it is on."""
+    size, scale = 16, 4  # Drawn larger than shown, so it stays sharp on high-resolution screens
+    pixmap = QPixmap(size * scale, size * scale)
+    pixmap.setDevicePixelRatio(scale)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    if on:
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(palette.color(QPalette.ColorRole.Highlight))
+        painter.drawRoundedRect(QRectF(0, 0, size, size), 3, 3)
+    painter.setPen(QPen(palette.color(QPalette.ColorRole.HighlightedText if on else QPalette.ColorRole.Text), 1))
+    font = QFont("Segoe UI")
+    font.setPixelSize(10)
+    painter.setFont(font)
+    painter.drawText(QRectF(0, 0, size, 11), Qt.AlignmentFlag.AlignCenter, "ab")
+    painter.drawPolyline([QPointF(2, 11), QPointF(2, 13.5), QPointF(14, 13.5), QPointF(14, 11)])
+    painter.end()
+    return QIcon(pixmap)
+
+
 class SearchDialog(DialogWindow):
-    """Asks for the tags to search for, and whether the images must have all of them or any
-    (match_any). Up/Down switch between the two without leaving the text box."""
+    """Asks for the tags to search for, whether the images must have all of them or any (match_any),
+    and whether the tags must be exactly those (exact). Up/Down switch between all and any, and Alt+W
+    turns exact on and off (the icon in the text box), without leaving the text box."""
 
     def __init__(self, parent=None):
         super().__init__("Cerca", "Introdueixi una o més etiquetes, separades amb comes:", parent)
         self.all_button = QRadioButton("Imatges que les tinguin totes", self)
         self.any_button = QRadioButton("Imatges que en tinguin alguna", self)
         self.all_button.setChecked(True)
-        hint_label = QLabel("↑↓ canviar l'opció · Enter cercar · Esc cancel·la", self)
+        self.exact_action = QAction(self)
+        self.exact_action.setCheckable(True)
+        self.exact_action.setShortcut("Alt+W")  # Like "Match Whole Word" in VS Code
+        self.exact_action.toggled.connect(self.show_exact)
+        self.line_edit.addAction(self.exact_action, QLineEdit.ActionPosition.TrailingPosition)
+        self.show_exact()
+        hint_label = QLabel("↑↓ canviar l'opció · Alt+W etiqueta exacta · Enter cercar · Esc cancel·la", self)
         hint_label.setStyleSheet("color: gray; font-size: 9pt;")
         for position, widget in enumerate((self.all_button, self.any_button, hint_label), 2):
             self.layout().insertWidget(position, widget)  # Between the text box and the buttons
         for key, button in (("Up", self.all_button), ("Down", self.any_button)):
             QShortcut(QKeySequence(key), self.line_edit, button.click, context=Qt.ShortcutContext.WidgetShortcut)
+
+    def show_exact(self):
+        # The text box doesn't draw its icons differently when they are on, so change the icon itself
+        on = self.exact_action.isChecked()
+        self.exact_action.setIcon(exact_icon(self.palette(), on))
+        self.exact_action.setToolTip("Etiqueta exacta (Alt+W): " + (
+            "activat, tag1 troba només tag1" if on else "desactivat, tag troba tag1, tag2…"))
+
+    def exact(self):
+        return self.exact_action.isChecked()
 
     def match_any(self):
         return self.any_button.isChecked()

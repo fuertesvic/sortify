@@ -31,6 +31,7 @@ Search dialog:
 | Key | Action |
 |---|---|
 | `Up` / `Down` | Images with all of the tags / with any of them |
+| `Alt+W` | Exact tags on / off (the `ab` icon). When off, the start of a word is enough: `tag` finds `tag1` and `my tag` |
 | `Enter` | Search |
 | `Esc` | Cancel |
 
