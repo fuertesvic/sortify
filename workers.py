@@ -66,36 +66,47 @@ class Job(QThread):
 
 
 class ScanJob(Job):
-    """Lists a folder and gets the tags of every supported image: from the cache if the file's
-    size and modification time haven't changed, otherwise by reading the file (and saving what
+    """Lists one or more folders and gets the tags of every supported image: from the cache if the
+    file's size and modification time haven't changed, otherwise by reading the file (and saving what
     was read). If search (a TagSearch) is given, keeps only the images that match it.
     refresh=True ignores the cache and reads every file. Rows are sent in batches through rows_ready."""
-    rows_ready = pyqtSignal(list)       # [{"name", "size", "mtime", "tags"}, ...]
+    rows_ready = pyqtSignal(list)       # [{"folder", "name", "size", "mtime", "tags"}, ...]
 
-    def __init__(self, folder, search=None, refresh=False):
+    def __init__(self, folders, search=None, refresh=False):
         super().__init__()
-        self.folder = folder
+        self.folders = folders
         self.search = search
         self.refresh = refresh
-        self.error = None               # Set if the folder itself can't be read
+        self.errors = {}                # folder -> error, for the folders that can't be read
         self.files_read = 0             # How many files had to be opened (the rest came from the cache)
         self.leftovers_removed = 0      # Temporary/backup files of interrupted saves deleted
+        self.done = self.total = 0      # Files, counting every folder
 
     def work(self):
-        try:
-            # scandir gives size/mtime with the listing (free on Windows), no extra call per file
-            with os.scandir(self.folder) as entries:
-                all_files = [e for e in entries if e.is_file()]
-        except OSError as e:
-            self.error = e
-            return
-        files = sorted((e for e in all_files if not is_work_file(e.name)), key=lambda e: e.name)
-        self.remove_leftovers(all_files)
+        listed = []                     # List every folder first, to know the total for the progress bar
+        for folder in self.folders:
+            if self.is_cancelled():
+                return
+            try:
+                # scandir gives size/mtime with the listing (free on Windows), no extra call per file
+                with os.scandir(folder) as entries:
+                    all_files = [e for e in entries if e.is_file()]
+            except OSError as e:
+                self.errors[folder] = e
+                continue
+            files = sorted((e for e in all_files if not is_work_file(e.name)), key=lambda e: e.name)
+            self.remove_leftovers(all_files)
+            listed.append((folder, files))
+            self.total += len(files)
+        for folder, files in listed:
+            if self.is_cancelled():
+                return
+            self.scan_folder(folder, files)
 
-        known = self.cached(TagCache.folder_rows, self.folder, default={})
-        total = len(files)
+    def scan_folder(self, folder, files):
+        known = self.cached(TagCache.folder_rows, folder, default={})
         batch, to_save, last_emit = [], [], time.monotonic()
-        for done, entry in enumerate(files, 1):
+        for entry in files:
             if self.is_cancelled():
                 break
             saved = known.pop(entry.name, None)
@@ -113,26 +124,26 @@ class ScanJob(Job):
             except OSError:
                 fmt = None  # File vanished or can't be accessed: skip it
             if fmt and not (self.search and not self.search.matches(tags)):
-                batch.append({"name": entry.name, "size": stat.st_size,
+                batch.append({"folder": folder, "name": entry.name, "size": stat.st_size,
                               "mtime": stat.st_mtime, "tags": tags})
+            self.done += 1
             now = time.monotonic()
             if (len(batch) >= BATCH_SIZE or len(to_save) >= BATCH_SIZE
-                    or now - last_emit >= BATCH_INTERVAL or done == total):
+                    or now - last_emit >= BATCH_INTERVAL or self.done == self.total):
                 if batch:
                     self.rows_ready.emit(batch)
                     batch = []
                 if to_save:
-                    self.cached(TagCache.save, self.folder, to_save)
+                    self.cached(TagCache.save, folder, to_save)
                     to_save = []
-                self.progress.emit(done, total)
+                self.progress.emit(self.done, self.total)
                 last_emit = now
         if batch:
             self.rows_ready.emit(batch)
         if to_save:
-            self.cached(TagCache.save, self.folder, to_save)
+            self.cached(TagCache.save, folder, to_save)
         if not self.is_cancelled() and known:
-            self.cached(TagCache.remove, self.folder, list(known))  # Files no longer in the folder
-
+            self.cached(TagCache.remove, folder, list(known))  # Files no longer in the folder
 
     def remove_leftovers(self, all_files):
         """Deletes temporary/backup files left by a save that was interrupted (crash, power cut),

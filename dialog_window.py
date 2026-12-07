@@ -8,6 +8,13 @@ from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
                              QLineEdit, QListWidget, QPushButton, QRadioButton, QVBoxLayout)
 
+from cache import folder_key
+
+
+def breakable(path):
+    """Lets a label wrap a long path after each separator (with invisible spaces)."""
+    return path.replace(os.sep, os.sep + chr(0x200B))
+
 
 class DialogWindow(QDialog):
     """Asks the user to type something (a tag). exec() returns Accepted/Rejected,
@@ -75,29 +82,30 @@ class FolderDialog(QDialog):
         self.list = QListWidget(self)
         self.list.addItems([QDir.toNativeSeparators(folder) for folder in self.folders])
         self.list.setCurrentRow(0)
-        self.list.itemDoubleClicked.connect(self.choose)
+        self.list.itemDoubleClicked.connect(self.double_clicked)
 
-        open_button = QPushButton("Obre [Enter]")
-        open_button.setDefault(True)  # Enter presses it while the list has the focus
-        open_button.clicked.connect(self.choose)
-        other_button = QPushButton("Una altra carpeta… [O]")
-        other_button.clicked.connect(self.accept)  # folder stays None
+        self.label = QLabel("Carpetes recents (↑↓ per moure's):", self)
+        self.open_button = QPushButton("Obre [Enter]")
+        self.open_button.setDefault(True)  # Enter presses it while the list has the focus
+        self.open_button.clicked.connect(self.choose)
+        self.other_button = QPushButton("Una altra carpeta… [O]")
+        self.other_button.clicked.connect(self.other_folder)
         remove_button = QPushButton("Treu de la llista [Supr]")
         remove_button.clicked.connect(self.remove_current)
         cancel_button = QPushButton("Cancel·la [Esc]")
         cancel_button.clicked.connect(self.reject)
         # No auto-repeat: holding the O that opened this dialog, or Supr, must count once
-        for key, slot in (("O", self.accept), ("Delete", self.remove_current)):
+        for key, slot in (("O", self.other_folder), ("Delete", self.remove_current)):
             QShortcut(QKeySequence(key), self, slot).setAutoRepeat(False)
 
-        buttons = QHBoxLayout()
-        for button in (open_button, other_button, remove_button, cancel_button):
-            buttons.addWidget(button)
+        self.buttons = QHBoxLayout()
+        for button in (self.open_button, self.other_button, remove_button, cancel_button):
+            self.buttons.addWidget(button)
 
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Carpetes recents (↑↓ per moure's):", self))
+        layout.addWidget(self.label)
         layout.addWidget(self.list)
-        layout.addLayout(buttons)
+        layout.addLayout(self.buttons)
         self.list.setFocus()
 
     def choose(self):
@@ -106,6 +114,12 @@ class FolderDialog(QDialog):
             self.folder = self.folders[row]
             self.accept()
 
+    def double_clicked(self):
+        self.choose()
+
+    def other_folder(self):
+        self.accept()  # folder stays None
+
     def remove_current(self):
         """Takes the folder off the list. The folder itself isn't touched."""
         row = self.list.currentRow()
@@ -113,6 +127,77 @@ class FolderDialog(QDialog):
             self.removed.append(self.folders.pop(row))
             self.list.takeItem(row)
         self.list.setFocus()
+
+
+class SearchFoldersDialog(FolderDialog):
+    """Like FolderDialog, but lets the user mark several folders. If exec() returns Accepted, chosen
+    holds the marked ones, or the highlighted one if none is marked. "Another folder" adds it to the
+    list, marked: pick_folder(start) must ask for it and return "" if the user cancels."""
+
+    def __init__(self, folders, pick_folder, parent=None):
+        super().__init__(folders, parent)
+        self.setWindowTitle("Seleccioni les carpetes on cercar")
+        self.resize(820, 320)
+        self.pick_folder = pick_folder
+        self.chosen = []
+        self.label.setText("Carpetes on cercar (↑↓ per moure's):")
+        self.other_button.setText("Afegeix una carpeta… [O]")
+        mark_button = QPushButton("Marca / desmarca [Espai]")  # The list handles the key itself
+        mark_button.clicked.connect(self.toggle_current)
+        self.buttons.insertWidget(1, mark_button)
+        for row in range(self.list.count()):
+            self.list.item(row).setCheckState(Qt.CheckState.Unchecked)
+        self.list.itemChanged.connect(self.update_open_button)
+        self.update_open_button()
+
+    def marked(self):
+        return [folder for row, folder in enumerate(self.folders)
+                if self.list.item(row).checkState() == Qt.CheckState.Checked]
+
+    def update_open_button(self):
+        """Says where Enter will search."""
+        count = len(self.marked())
+        where = {0: "la carpeta ressaltada", 1: "la carpeta marcada"}.get(count, f"{count} carpetes")
+        self.open_button.setText(f"Cerca a {where} [Enter]")
+
+    def toggle_current(self):
+        item = self.list.currentItem()
+        if item:
+            checked = item.checkState() == Qt.CheckState.Checked
+            item.setCheckState(Qt.CheckState.Unchecked if checked else Qt.CheckState.Checked)
+        self.list.setFocus()
+
+    def double_clicked(self):
+        pass  # Two quick clicks on a checkbox mustn't start the search
+
+    def add_folder(self, folder):
+        """Marks folder, adding it at the top if it isn't in the list yet."""
+        keys = [folder_key(f) for f in self.folders]
+        if folder_key(folder) in keys:
+            row = keys.index(folder_key(folder))
+        else:
+            row = 0
+            self.folders.insert(0, folder)
+            self.list.insertItem(0, QDir.toNativeSeparators(folder))
+        self.list.item(row).setCheckState(Qt.CheckState.Checked)
+        self.list.setCurrentRow(row)
+
+    def other_folder(self):
+        row = self.list.currentRow()
+        folder = self.pick_folder(self.folders[row] if row >= 0 else None)
+        if folder:
+            self.add_folder(folder)
+        self.list.setFocus()
+
+    def remove_current(self):
+        super().remove_current()
+        self.update_open_button()
+
+    def choose(self):
+        row = self.list.currentRow()
+        self.chosen = self.marked() or ([self.folders[row]] if row >= 0 else [])
+        if self.chosen:
+            self.accept()
 
 
 def is_hidden(entry):
@@ -193,12 +278,12 @@ class FolderBrowser(QDialog):
         try:
             paths = subfolders(folder) if folder else [os.path.abspath(d.absoluteFilePath()) for d in QDir.drives()]
         except OSError as e:
-            self.target_label.setText(f"No s'ha pogut obrir {self.breakable(folder)}: {e.strerror}")
+            self.target_label.setText(f"No s'ha pogut obrir {breakable(folder)}: {e.strerror}")
             return False
         if highlight and highlight not in paths:
             paths.insert(0, highlight)  # A hidden folder the user was in: keep it reachable
         self.current, self.paths = folder, paths
-        self.path_label.setText(self.breakable(folder) if folder else "Unitats")
+        self.path_label.setText(breakable(folder) if folder else "Unitats")
         self.list.clear()
         self.list.addItems([os.path.basename(path) or path for path in paths])  # Drives have no base name
         self.list.setCurrentRow(paths.index(highlight) if highlight else 0)
@@ -223,12 +308,7 @@ class FolderBrowser(QDialog):
 
     def show_target(self):
         note = "" if self.paths else " (no té subcarpetes)"
-        self.target_label.setText(f"Enter triarà: {self.breakable(self.target())}{note}")
-
-    @staticmethod
-    def breakable(path):
-        """Lets a label wrap a long path after each separator (with invisible spaces)."""
-        return path.replace(os.sep, os.sep + chr(0x200B))
+        self.target_label.setText(f"Enter triarà: {breakable(self.target())}{note}")
 
     def go_in(self):
         if self.highlighted():

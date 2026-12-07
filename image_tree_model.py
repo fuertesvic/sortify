@@ -6,10 +6,19 @@
 import os
 import time
 
-from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt, pyqtSignal
+from PyQt6.QtCore import QAbstractTableModel, QDir, QModelIndex, Qt, pyqtSignal
 
-COLUMNS = ("Fitxer", "Mida (bytes)", "Darrera modificació", "Etiquetes")
-TAGS_COLUMN = 3
+COLUMNS = ("Fitxer", "Carpeta", "Mida (bytes)", "Darrera modificació", "Etiquetes")
+FOLDER_COLUMN = 1   # The window hides it when there is only one folder
+TAGS_COLUMN = 4
+
+
+def folder_names(folders):
+    """Short text to show for each folder: its name, or its full path if another one has the same name."""
+    names = {folder: os.path.basename(os.path.normpath(folder)) for folder in folders}
+    used = [name.lower() for name in names.values()]
+    return {folder: name if name and used.count(name.lower()) == 1 else QDir.toNativeSeparators(folder)
+            for folder, name in names.items()}  # Drives (C:/) have no name
 
 
 class ImageTreeModel(QAbstractTableModel):
@@ -19,10 +28,11 @@ class ImageTreeModel(QAbstractTableModel):
 
     def __init__(self):
         super().__init__()
-        self.images = []        # [{"name", "size", "mtime", "tags": [..]}]
-        self.folder = None
-        self.search = None      # The TagSearch the current folder is filtered by, if any
-        self._rows = {}         # name -> row, to find a row from a background job's result
+        self.images = []        # [{"folder", "name", "size", "mtime", "tags": [..]}]
+        self.folders = []       # One, or several when searching
+        self._folder_names = {}
+        self.search = None      # The TagSearch the folders are filtered by, if any
+        self._rows = {}         # path -> row, to find a row from a background job's result
 
     # --- Required Qt methods -------------------------------------------------
     def rowCount(self, parent=QModelIndex()):
@@ -37,14 +47,18 @@ class ImageTreeModel(QAbstractTableModel):
         item = self.images[index.row()]
         if role == Qt.ItemDataRole.EditRole and index.column() == TAGS_COLUMN:
             return ", ".join(item["tags"])  # What the inline editor starts with
+        if role == Qt.ItemDataRole.ToolTipRole and index.column() == FOLDER_COLUMN:
+            return QDir.toNativeSeparators(item["folder"])
         if role != Qt.ItemDataRole.DisplayRole:
             return None
         column = index.column()
         if column == 0:
             return item["name"]
-        if column == 1:
-            return item["size"]
+        if column == FOLDER_COLUMN:
+            return self._folder_names[item["folder"]]
         if column == 2:
+            return item["size"]
+        if column == 3:
             return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(item["mtime"]))
         if column == TAGS_COLUMN:
             return ", ".join(item["tags"])
@@ -69,10 +83,11 @@ class ImageTreeModel(QAbstractTableModel):
         return None
 
     # --- Loading -------------------------------------------------------------
-    def reset(self, folder, search=None):
-        """Empties the table for a new folder (or search); a ScanJob then fills it."""
+    def reset(self, folders, search=None):
+        """Empties the table for other folders (or another search); a ScanJob then fills it."""
         self.beginResetModel()
-        self.folder = folder
+        self.folders = folders
+        self._folder_names = folder_names(folders)
         self.search = search
         self.images = []
         self._rows = {}
@@ -84,21 +99,21 @@ class ImageTreeModel(QAbstractTableModel):
             return
         first = len(self.images)
         self.beginInsertRows(QModelIndex(), first, first + len(batch) - 1)
-        for offset, item in enumerate(batch):
-            self._rows[item["name"]] = first + offset
         self.images.extend(batch)
+        for row in range(first, len(self.images)):
+            self._rows[self.path(row)] = row
         self.endInsertRows()
 
     # --- Helpers -------------------------------------------------------------
     def path(self, row):
-        return os.path.join(self.folder, self.images[row]["name"])
+        return os.path.join(self.images[row]["folder"], self.images[row]["name"])
 
     def tags(self, row):
         return self.images[row]["tags"]
 
     def row_of(self, path):
-        """The row showing this file, or None if it isn't in the table (anymore)."""
-        return self._rows.get(os.path.basename(path))
+        """The row showing this file (a path given by path()), or None if it isn't in the table (anymore)."""
+        return self._rows.get(path)
 
     def set_tags(self, row, tags, size, mtime):
         """Updates a row after its tags were changed on disk."""
@@ -115,4 +130,4 @@ class ImageTreeModel(QAbstractTableModel):
                 self.beginRemoveRows(QModelIndex(), row, row)
                 del self.images[row]
                 self.endRemoveRows()
-        self._rows = {item["name"]: row for row, item in enumerate(self.images)}
+        self._rows = {self.path(row): row for row in range(len(self.images))}

@@ -3,15 +3,16 @@ import json
 import os
 from functools import partial
 
-from PyQt6.QtCore import QSettings, Qt
+from PyQt6.QtCore import QDir, QSettings, Qt
 from PyQt6.QtGui import QCursor, QFont, QGuiApplication, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QApplication,
                              QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
                              QMessageBox, QProgressBar, QPushButton, QTableView,
                              QVBoxLayout, QWidget)
 
-from dialog_window import DialogWindow, FolderBrowser, FolderDialog, SearchDialog, TagSelectionDialog
-from image_tree_model import TAGS_COLUMN, ImageTreeModel
+from dialog_window import (DialogWindow, FolderBrowser, FolderDialog, SearchDialog, SearchFoldersDialog,
+                           TagSelectionDialog, breakable)
+from image_tree_model import FOLDER_COLUMN, TAGS_COLUMN, ImageTreeModel
 import cache
 import external_viewer
 from metadata_manager import add_tags, parse_tags, remove_tags, replace_tags
@@ -119,10 +120,10 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         """Asks for a folder and shows all of its images."""
         folder = self.ask_folder()
         if folder:
-            self.open_folder(folder)
+            self.open_folders([folder])
 
     def search_images_with_tag(self):
-        """Asks for one or more tags and a folder, then shows only the images that have
+        """Asks for one or more tags and one or more folders, then shows only the images that have
         all of them, or any of them if the user says so."""
         dialog = SearchDialog(self)
         if dialog.exec() != SearchDialog.DialogCode.Accepted:
@@ -130,39 +131,71 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         tags = parse_tags(dialog.get_user_input())
         if not tags:
             return
-        folder = self.ask_folder()
-        if folder:
-            self.open_folder(folder, search=TagSearch(tags, dialog.match_any()))
+        folders = self.ask_folders()
+        if folders:
+            self.open_folders(folders, search=TagSearch(tags, dialog.match_any()))
 
     def refresh_folder(self):
-        """Rereads every file of the folder on screen, for changes the cache can't notice
+        """Rereads every file of the folders on screen, for changes the cache can't notice
         (another program changing tags but keeping the file's size and modification time)."""
-        self.open_folder(self.image_tree.folder, self.image_tree.search, refresh=True)
+        self.open_folders(self.image_tree.folders, self.image_tree.search, refresh=True)
 
     def ask_folder(self):
-        """Asks for a folder: first from the recent ones, if any, then from all of them. The
-        system's window is only used if the user asks for it.
+        """Asks for a folder: first from the recent ones, if any, then from all of them.
         Returns "" if the user cancels."""
-        # Missing folders are hidden, not forgotten: they may be on an unplugged drive
-        recent = [folder for folder in self.recent_folders() if os.path.isdir(folder)]
+        recent = self.existing_recent_folders()
         folder = None
         if recent:
             dialog = FolderDialog(recent, self)
             accepted = dialog.exec() == FolderDialog.DialogCode.Accepted
-            if dialog.removed:
-                self.save_recent_folders([f for f in self.recent_folders() if f not in dialog.removed])
+            self.forget_folders(dialog.removed)
             if not accepted:
                 return ""
             folder = dialog.folder
         if not folder:
-            browser = FolderBrowser(recent[0] if recent else None, self)
-            if browser.exec() != FolderBrowser.DialogCode.Accepted:
-                return ""
-            folder = browser.folder or QFileDialog.getExistingDirectory(self, "Seleccioni una carpeta", browser.current)
+            folder = self.pick_folder(recent[0] if recent else None)
         if folder:
-            others = [f for f in self.recent_folders() if cache.folder_key(f) != cache.folder_key(folder)]
-            self.save_recent_folders([folder] + others)
+            self.remember_folders([folder])
         return folder
+
+    def ask_folders(self):
+        """Asks for the folders to search: any of the recent ones and others the user adds.
+        Returns [] if the user cancels."""
+        recent = self.existing_recent_folders()
+        dialog = SearchFoldersDialog(recent, self.pick_folder, self)
+        if not recent:  # Nothing to choose from yet: start by adding one
+            folder = self.pick_folder()
+            if not folder:
+                return []
+            dialog.add_folder(folder)
+        accepted = dialog.exec() == SearchFoldersDialog.DialogCode.Accepted
+        self.forget_folders(dialog.removed)
+        if not accepted:
+            return []
+        self.remember_folders(dialog.chosen)
+        return dialog.chosen
+
+    def pick_folder(self, start=None):
+        """Asks for any folder, opening next to start. The system's window is only used if the
+        user asks for it. Returns "" if the user cancels."""
+        browser = FolderBrowser(start, QApplication.activeModalWidget() or self)
+        if browser.exec() != FolderBrowser.DialogCode.Accepted:
+            return ""
+        return browser.folder or QFileDialog.getExistingDirectory(
+            QApplication.activeModalWidget() or self, "Seleccioni una carpeta", browser.current)
+
+    def remember_folders(self, folders):
+        """Puts these folders at the top of the recent ones."""
+        keys = {cache.folder_key(f) for f in folders}
+        self.save_recent_folders(folders + [f for f in self.recent_folders() if cache.folder_key(f) not in keys])
+
+    def forget_folders(self, folders):
+        if folders:
+            self.save_recent_folders([f for f in self.recent_folders() if f not in folders])
+
+    def existing_recent_folders(self):
+        """Missing folders are hidden, not forgotten: they may be on an unplugged drive."""
+        return [folder for folder in self.recent_folders() if os.path.isdir(folder)]
 
     def recent_folders(self):
         """The last folders used, most recent first (kept between sessions)."""
@@ -181,13 +214,13 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
             return dialog.get_user_input()
         return ""
 
-    def open_folder(self, folder, search=None, refresh=False):
+    def open_folders(self, folders, search=None, refresh=False):
         """Shows the (empty) folder view straight away and fills it from a background scan.
         refresh=True rereads every file instead of trusting the cache."""
         self.cancel_job()
-        self.image_tree.reset(folder, search)
+        self.image_tree.reset(folders, search)
         self.show_tree_view()
-        job = ScanJob(folder, search, refresh)
+        job = ScanJob(folders, search, refresh)
         job.rows_ready.connect(partial(self.on_rows_ready, job))
         self.start_job(job, "scan", "Llegint imatges...", partial(self.finish_scan, job))
 
@@ -261,12 +294,13 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
                                   else QAbstractItemView.EditTrigger.NoEditTriggers)
 
     def finish_scan(self, job):
-        if job.error:
-            QMessageBox.warning(self, "Error", f"No s'ha pogut obrir la carpeta:\n{job.error}")
-            self.init_UI()
-            return
         self.update_header(cancelled=job.is_cancelled())
         self.fit_columns()
+        if job.errors:
+            QMessageBox.warning(self, "Error", "No s'ha pogut obrir:\n\n" + "\n".join(
+                f"{QDir.toNativeSeparators(folder)}: {error.strerror}" for folder, error in job.errors.items()))
+            if len(job.errors) == len(job.folders):
+                self.init_UI()  # Nothing to show
 
     def on_rows_ready(self, job, batch):
         if job is not self.job:
@@ -286,11 +320,13 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         layout = QVBoxLayout(widget)
 
         self.header_label = QLabel()
+        self.header_label.setWordWrap(True)  # Several folders can make it long
         layout.addWidget(self.header_label)
         self.update_header()
 
         self.view = QTableView()
         self.view.setModel(self.image_tree)
+        self.view.setColumnHidden(FOLDER_COLUMN, len(self.image_tree.folders) == 1)
         self.view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)  # Multiple selection
         self.view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)  # Select whole rows
         header = self.view.horizontalHeader()
@@ -371,7 +407,8 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         self.hint_label.setText(HINT_EDITING if editing else HINT_BROWSING)
 
     def update_header(self, cancelled=False):
-        text = f"Carpeta: {self.image_tree.folder}"
+        folders = [breakable(QDir.toNativeSeparators(folder)) for folder in self.image_tree.folders]
+        text = f"Carpeta: {folders[0]}" if len(folders) == 1 else f"Carpetes ({len(folders)}): {' · '.join(folders)}"
         if self.image_tree.search:
             tags, match_any = self.image_tree.search
             if len(tags) == 1:
