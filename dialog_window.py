@@ -29,7 +29,6 @@ class DialogWindow(QDialog):
         self.line_edit.setPlaceholderText("Etiqueta")
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancel·lar")
         buttons.accepted.connect(self.submit)
         buttons.rejected.connect(self.reject)
 
@@ -378,7 +377,6 @@ class TagSelectionDialog(QDialog):
             layout.addWidget(checkbox)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancel·lar")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
