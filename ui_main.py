@@ -316,6 +316,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         first_batch = self.image_tree.rowCount() == 0
         self.image_tree.append_rows(batch)
         self.update_header()
+        self.update_status()
         if first_batch:
             self.fit_columns()  # So the columns look right while the rest loads
             if not self.view.selectionModel().hasSelection():
@@ -350,6 +351,12 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
                                  context=Qt.ShortcutContext.WidgetShortcut)
             shortcut.setAutoRepeat(False)  # Holding Enter down opens one image, not dozens
         layout.addWidget(self.view)
+
+        self.status_label = QLabel()
+        layout.addWidget(self.status_label)
+        # The selection model belongs to this view, so the connection goes away with the screen
+        self.view.selectionModel().selectionChanged.connect(self.update_status)
+        self.update_status()
 
         # Progress of the background job (hidden when there is none)
         self.progress_row = QWidget()
@@ -405,6 +412,15 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
 
         self.setCentralWidget(widget)
         self.view.setFocus()  # Arrow keys move through the images straight away
+
+    def update_status(self):
+        """Under the table: how many images there are, and how many are selected."""
+        count = self.image_tree.rowCount()
+        text = "1 imatge" if count == 1 else f"{count} imatges"
+        selected = len(self.view.selectionModel().selectedRows())
+        if selected:
+            text += " · 1 seleccionada" if selected == 1 else f" · {selected} seleccionades"
+        self.status_label.setText(text)
 
     def update_hint(self, old, new):
         """Keeps the hint bar in step with what the keys do: the inline tag editor
@@ -509,6 +525,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
     def finish_edit(self, job, on_success):
         self.image_tree.drop_non_matching()  # In search mode, hide images that no longer match
         self.update_header()
+        self.update_status()
         if job.is_cancelled():
             QMessageBox.information(
                 self, "SortiFy",
