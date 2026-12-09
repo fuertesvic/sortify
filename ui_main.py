@@ -341,6 +341,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         self.view.setColumnHidden(FOLDER_COLUMN, len(self.image_tree.folders) == 1 and not self.image_tree.subfolders)
         self.view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)  # Multiple selection
         self.view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)  # Select whole rows
+        self.view.setAlternatingRowColors(True)  # Easier to follow a row across a long table
         header = self.view.horizontalHeader()
         # Columns are fitted on demand (fit_columns), not on every change: ResizeToContents
         # would measure every row each time a batch of rows arrives
