@@ -223,6 +223,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         self.cancel_job()
         self.image_tree.reset(folders, search, subfolders)
         self.unreadable = self.unreadable_folders = 0  # What the scan couldn't read, for the header
+        self.scan_end = None  # How the scan ended: None while reading, then "done" or "cancelled"
         self.show_tree_view()
         job = ScanJob(folders, search, refresh, subfolders)
         job.rows_ready.connect(partial(self.on_rows_ready, job))
@@ -303,6 +304,8 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
     def finish_scan(self, job):
         self.unreadable, self.unreadable_folders = job.unreadable, job.unreadable_folders
         self.update_header(cancelled=job.is_cancelled())
+        self.scan_end = "cancelled" if job.is_cancelled() else "done"
+        self.update_empty_message()
         self.fit_columns()
         if job.errors:
             QMessageBox.warning(self, "Error", "No s'ha pogut obrir:\n\n" + "\n".join(
@@ -351,6 +354,15 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
                                  context=Qt.ShortcutContext.WidgetShortcut)
             shortcut.setAutoRepeat(False)  # Holding Enter down opens one image, not dozens
         layout.addWidget(self.view)
+
+        # Shown in the middle of the table when there is nothing in it (see update_empty_message).
+        # In a layout on the viewport, so it stays centred when the window is resized
+        self.empty_label = QLabel()
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_label.setWordWrap(True)
+        self.empty_label.setStyleSheet("color: gray; font-size: 11pt;")
+        self.empty_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)  # Clicks reach the table
+        QVBoxLayout(self.view.viewport()).addWidget(self.empty_label)
 
         self.status_label = QLabel()
         layout.addWidget(self.status_label)
@@ -421,6 +433,24 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         if selected:
             text += " · 1 seleccionada" if selected == 1 else f" · {selected} seleccionades"
         self.status_label.setText(text)
+        self.update_empty_message()
+
+    def update_empty_message(self):
+        """When the table is empty after reading, says why instead of just showing nothing."""
+        if self.image_tree.rowCount() or self.scan_end is None:
+            self.empty_label.hide()
+            return
+        if self.scan_end == "cancelled":
+            text = "S'ha cancel·lat la lectura abans de trobar cap imatge."
+        elif self.image_tree.search:
+            tags = "aquesta etiqueta" if len(self.image_tree.search.tags) == 1 else "aquestes etiquetes"
+            text = f"Cap imatge no té {tags}."
+        else:
+            where = "aquesta carpeta" if len(self.image_tree.folders) == 1 else "aquestes carpetes"
+            text = f"No hi ha cap imatge PNG o JPG en {where}"
+            text += " ni a les subcarpetes." if self.image_tree.subfolders else "."
+        self.empty_label.setText(text + "\nPremi Esc per tornar al menú principal.")
+        self.empty_label.show()
 
     def update_hint(self, old, new):
         """Keeps the hint bar in step with what the keys do: the inline tag editor
