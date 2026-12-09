@@ -98,6 +98,13 @@ some tasks for the future me:
 - [x] Include subfolders in the search (done - 7th dec '26)   
 - [ ] Allow to create folders based on tags
 - [ ] Make it compatible for other devices
+- [ ] Show thumbnails, or a preview of the selected image next to the list
+- [ ] Sort the list by clicking a column header (name in number order: 2 before 10)
+- [ ] Add a tags panel: every tag in the folder or search with its number of images, click one to filter
+- [ ] Rename or merge a tag across all images (e.g. `tag 2` into `tag2`)
+- [ ] Suggest existing tags while typing one, to avoid near-duplicates
+- [ ] Add a quick filter for untagged images
+- [ ] Store tags as standard XMP keywords, so Windows Explorer and other photo apps can see and search them (existing tags would need converting once)
 
 
  # PYQT BRANCH
