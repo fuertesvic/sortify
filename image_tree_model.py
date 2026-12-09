@@ -4,13 +4,26 @@
 # The files are read by a background ScanJob (workers.py), which feeds rows in via append_rows.
 # Only the main thread may call these methods.
 import os
-import time
 
-from PyQt6.QtCore import QAbstractTableModel, QDir, QModelIndex, Qt, pyqtSignal
+from PyQt6.QtCore import QAbstractTableModel, QDateTime, QDir, QLocale, QModelIndex, Qt, pyqtSignal
 
-COLUMNS = ("Fitxer", "Carpeta", "Mida (bytes)", "Darrera modificació", "Etiquetes")
+COLUMNS = ("Fitxer", "Carpeta", "Mida", "Darrera modificació", "Etiquetes")
 FOLDER_COLUMN = 1   # The window hides it when all the images are in one folder
+SIZE_COLUMN = 2
+DATE_COLUMN = 3
 TAGS_COLUMN = 4
+CATALAN = QLocale(QLocale.Language.Catalan, QLocale.Country.Spain)  # Decimal comma, Catalan month names
+
+
+def size_text(size):
+    """46587 -> "45,5 kB" (1 kB = 1024 bytes, as in Windows Explorer)."""
+    return CATALAN.formattedDataSize(size, 1, QLocale.DataSizeFormat.DataSizeTraditionalFormat)
+
+
+def date_text(mtime, full=False):
+    """03/12/2026 17:18, or "dijous, 3 de desembre de 2026, 17:18:00" with full."""
+    pattern = "dddd, d MMMM 'de' yyyy, HH:mm:ss" if full else "dd/MM/yyyy HH:mm"
+    return CATALAN.toString(QDateTime.fromMSecsSinceEpoch(round(mtime * 1000)), pattern)
 
 
 def folder_names(folders):
@@ -48,8 +61,16 @@ class ImageTreeModel(QAbstractTableModel):
         item = self.images[index.row()]
         if role == Qt.ItemDataRole.EditRole and index.column() == TAGS_COLUMN:
             return ", ".join(item["tags"])  # What the inline editor starts with
-        if role == Qt.ItemDataRole.ToolTipRole and index.column() == FOLDER_COLUMN:
-            return QDir.toNativeSeparators(item["folder"])
+        if role == Qt.ItemDataRole.ToolTipRole:
+            if index.column() == FOLDER_COLUMN:
+                return QDir.toNativeSeparators(item["folder"])
+            if index.column() == SIZE_COLUMN:
+                return f"{CATALAN.toString(item['size'])} bytes"  # The exact size: 46.587 bytes
+            if index.column() == DATE_COLUMN:
+                return date_text(item["mtime"], full=True)
+            return None
+        if role == Qt.ItemDataRole.TextAlignmentRole and index.column() == SIZE_COLUMN:
+            return Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter  # Like Windows Explorer
         if role != Qt.ItemDataRole.DisplayRole:
             return None
         column = index.column()
@@ -57,10 +78,10 @@ class ImageTreeModel(QAbstractTableModel):
             return item["name"]
         if column == FOLDER_COLUMN:
             return self.folder_text(item)
-        if column == 2:
-            return item["size"]
-        if column == 3:
-            return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(item["mtime"]))
+        if column == SIZE_COLUMN:
+            return size_text(item["size"])
+        if column == DATE_COLUMN:
+            return date_text(item["mtime"])
         if column == TAGS_COLUMN:
             return ", ".join(item["tags"])
         return None

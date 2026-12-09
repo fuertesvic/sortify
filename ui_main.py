@@ -20,6 +20,7 @@ from workers import EditJob, ScanJob, TagSearch
 
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 RESIZE_PRECISION = 500  # Rows measured when fitting the columns to their contents
+COLUMN_MARGIN = 12      # Pixels added to each fitted column (see fit_columns)
 MAX_RECENT_FOLDERS = 10
 READING_TEXT = "Llegint imatges..."
 
@@ -441,6 +442,9 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         tags: as the last column they fill the rest of the window, and fitting them would undo that."""
         for column in range(TAGS_COLUMN):
             self.view.resizeColumnToContents(column)
+            # Windows 11's style draws cells with more padding than it measures: without this
+            # margin, a column that just fits its text gets cut off ("79,4..." for "79,4 kB")
+            self.view.setColumnWidth(column, self.view.columnWidth(column) + COLUMN_MARGIN)
 
     def selected_rows(self):
         return sorted({index.row() for index in self.view.selectionModel().selectedRows()})
