@@ -68,6 +68,8 @@ class ImageTreeModel(QAbstractTableModel):
                 return f"{CATALAN.toString(item['size'])} bytes"  # The exact size: 46.587 bytes
             if index.column() == DATE_COLUMN:
                 return date_text(item["mtime"], full=True)
+            if index.column() == TAGS_COLUMN and item["tags"]:
+                return ", ".join(item["tags"])  # All of them, also those the column has no room for
             return None
         if role == Qt.ItemDataRole.TextAlignmentRole and index.column() == SIZE_COLUMN:
             return Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter  # Like Windows Explorer

@@ -16,6 +16,7 @@ from image_tree_model import FOLDER_COLUMN, TAGS_COLUMN, ImageTreeModel
 import cache
 import external_viewer
 from metadata_manager import add_tags, parse_tags, remove_tags, replace_tags
+from tag_chips import TagChipDelegate
 from workers import EditJob, ScanJob, TagSearch
 
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
@@ -393,6 +394,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         self.view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)  # Multiple selection
         self.view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)  # Select whole rows
         self.view.setAlternatingRowColors(True)  # Easier to follow a row across a long table
+        self.view.setItemDelegateForColumn(TAGS_COLUMN, TagChipDelegate(self.view))  # Tags as coloured chips
         header = self.view.horizontalHeader()
         # Columns are fitted on demand (fit_columns), not on every change: ResizeToContents
         # would measure every row each time a batch of rows arrives
