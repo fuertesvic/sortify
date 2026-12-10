@@ -3,12 +3,12 @@ import json
 import os
 from functools import partial
 
-from PyQt6.QtCore import QDir, QSettings, Qt
+from PyQt6.QtCore import QDir, QSettings, QSize, Qt
 from PyQt6.QtGui import QCursor, QGuiApplication, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QApplication,
                              QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
-                             QMessageBox, QProgressBar, QPushButton, QTableView,
-                             QVBoxLayout, QWidget)
+                             QMessageBox, QProgressBar, QPushButton, QSizePolicy, QTableView,
+                             QToolBar, QToolButton, QVBoxLayout, QWidget)
 
 from dialog_window import (DialogWindow, FolderBrowser, FolderDialog, SearchDialog, SearchFoldersDialog,
                            TagSelectionDialog, breakable)
@@ -440,34 +440,54 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         self.progress_row.hide()
         layout.addWidget(self.progress_row)
 
-        def make_button(row, text, slot, *keys):
-            button = QPushButton(text)
+        # Toolbar between the folder line and the table. Part of this screen, so it goes away with it.
+        # Buttons that don't fit a narrow window move into the » menu at its end
+        toolbar = QToolBar()
+        toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        toolbar.setIconSize(QSize(18, 18))  # The toolbar sets the size of its buttons' icons
+        layout.insertWidget(layout.indexOf(self.view), toolbar)
+
+        def make_button(icon, text, tooltip, slot, *keys):
+            button = QToolButton()
+            button.setIcon(QIcon.fromTheme(icon))
+            button.setText(text)
+            button.setToolTip(tooltip)
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
             button.clicked.connect(slot)
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Clicking it leaves the arrow keys on the table
-            if keys:
-                add_shortcuts(button, *keys)
-            row.addWidget(button)
+            for key in keys:
+                # On the screen, not the button: Qt ignores the shortcuts of hidden widgets,
+                # and a button moved into the » menu is hidden
+                QShortcut(QKeySequence(key), widget, button.animateClick)
+                show_key(button, key)
+            toolbar.addWidget(button)
             return button
 
-        # Two rows, so the window can stay narrow: tag actions on top, navigation below
-        tag_row, nav_row = QHBoxLayout(), QHBoxLayout()
         self.edit_buttons = [
-            make_button(tag_row, "Afegeix etiqueta", self.add_tag_to_selected),
-            make_button(tag_row, "Esborra una o més etiquetes d'una sola imatge",
+            make_button(QIcon.ThemeIcon.ListAdd, "Afegeix", "Afegeix una o més etiquetes a les imatges seleccionades",
+                        self.add_tag_to_selected),
+            make_button(QIcon.ThemeIcon.ListRemove, "Esborra'n alguna", "Esborra una o més etiquetes d'una sola imatge",
                         self.remove_some_tags_of_selected, "Backspace"),
-            make_button(tag_row, "Esborra totes les etiquetes d'imatges seleccionades",
+            make_button(QIcon.ThemeIcon.EditDelete, "Esborra-les totes",
+                        "Esborra totes les etiquetes de les imatges seleccionades",
                         self.remove_tags_of_selected, "Delete"),
         ]
         show_key(self.edit_buttons[0], "T")  # See on_tag_key
+        toolbar.addSeparator()
         self.nav_buttons = [
-            make_button(nav_row, "Selecciona tots", self.view.selectAll),
-            make_button(nav_row, "Refresca", self.refresh_folder, "F5"),
-            make_button(nav_row, "Torna al Menú principal", self.init_UI),
+            make_button(QIcon.ThemeIcon.EditSelectAll, "Selecciona-ho tot", "Selecciona totes les imatges de la llista",
+                        self.view.selectAll),
+            make_button(QIcon.ThemeIcon.ViewRefresh, "Refresca",
+                        "Torna a llegir les imatges, per si un altre programa n'ha canviat les etiquetes",
+                        self.refresh_folder, "F5"),
         ]
+        spacer = QWidget()  # Pushes the way back to the menu to the right
+        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        toolbar.addWidget(spacer)
+        self.nav_buttons.append(make_button(QIcon.ThemeIcon.GoHome, "Menú principal", "Torna al menú principal",
+                                            self.init_UI))
         show_key(self.nav_buttons[0], "Ctrl+A")  # Built into the table
         show_key(self.nav_buttons[-1], "Esc")  # See on_escape
-        layout.addLayout(tag_row)
-        layout.addLayout(nav_row)
 
         self.hint_label = QLabel(HINT_BROWSING)
         self.hint_label.setStyleSheet("color: gray; font-size: 9pt;")
