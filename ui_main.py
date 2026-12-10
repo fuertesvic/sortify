@@ -4,7 +4,7 @@ import os
 from functools import partial
 
 from PyQt6.QtCore import QDir, QSettings, Qt
-from PyQt6.QtGui import QCursor, QFont, QGuiApplication, QIcon, QKeySequence, QShortcut
+from PyQt6.QtGui import QCursor, QGuiApplication, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QApplication,
                              QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
                              QMessageBox, QProgressBar, QPushButton, QTableView,
@@ -44,6 +44,44 @@ def add_shortcuts(button, *keys):
     for key in keys:
         QShortcut(QKeySequence(key), button, button.animateClick)
         show_key(button, key)
+
+
+def menu_button(icon, title, description, key):
+    """A big main-menu button: icon, bold title and a grey description, with its key on the right.
+    Still a plain QPushButton, so clicking, focus and the shortcut work as with any other button."""
+    button = QPushButton()
+    button.setFixedSize(580, 84)
+    button.setAccessibleName(title)
+    layout = QHBoxLayout(button)
+    layout.setContentsMargins(18, 10, 18, 10)
+    layout.setSpacing(14)
+
+    icon_label = QLabel()
+    icon_label.setPixmap(QIcon.fromTheme(icon).pixmap(32, 32))
+    title_label = QLabel(title)
+    font = title_label.font()
+    font.setPointSize(12)
+    font.setBold(True)
+    title_label.setFont(font)
+    description_label = QLabel(description)
+    description_label.setWordWrap(True)
+    description_label.setStyleSheet("color: gray;")
+    key_label = QLabel(f"[{KEY_NAMES.get(key, key)}]")
+    key_label.setStyleSheet("color: gray;")
+
+    texts = QVBoxLayout()
+    texts.setSpacing(2)
+    texts.addStretch()  # Title and description together in the middle, however many lines
+    texts.addWidget(title_label)
+    texts.addWidget(description_label)
+    texts.addStretch()
+    layout.addWidget(icon_label)
+    layout.addLayout(texts, 1)
+    layout.addWidget(key_label)
+    for label in (icon_label, title_label, description_label, key_label):
+        label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)  # Clicks reach the button
+    QShortcut(QKeySequence(key), button, button.animateClick)
+    return button
 
 
 class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
@@ -96,27 +134,35 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         central_widget = QWidget()
         vbox = QVBoxLayout(central_widget)
 
-        title_label = QLabel("Benvingut/da a SortiFy!\nQuina acció vol realitzar?")
-        title_label.setFont(QFont("Verdana", 15))
-        title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title_label = QLabel("SortiFy")
+        font = title_label.font()
+        font.setPointSize(26)
+        font.setBold(True)
+        title_label.setFont(font)
+        subtitle_label = QLabel("Organitzi les seves imatges amb etiquetes")
+        subtitle_label.setStyleSheet("color: gray; font-size: 11pt;")
 
-        browse_btn = QPushButton("Navegar una carpeta: consultar / afegir / eliminar etiquetes")
-        search_btn = QPushButton("Fer una cerca d'imatges que continguin una o més etiquetes")
-        exit_btn = QPushButton("Surt del programa")
+        browse_btn = menu_button(QIcon.ThemeIcon.FolderOpen, "Obre una carpeta",
+                                 "Vegi les imatges, i afegeixi o esborri etiquetes", "O")
+        search_btn = menu_button(QIcon.ThemeIcon.EditFind, "Cerca per etiquetes",
+                                 "Trobi les imatges que tenen una o més etiquetes, en una o diverses carpetes",
+                                 "Ctrl+F")
+        exit_btn = QPushButton("Surt")
 
+        # Everything grouped in the middle, a little above the centre
+        vbox.addStretch(2)
         vbox.addWidget(title_label, alignment=Qt.AlignmentFlag.AlignHCenter)
-        vbox.addStretch()
+        vbox.addWidget(subtitle_label, alignment=Qt.AlignmentFlag.AlignHCenter)
+        vbox.addSpacing(32)
         vbox.addWidget(browse_btn, alignment=Qt.AlignmentFlag.AlignHCenter)
-        vbox.addStretch()
+        vbox.addSpacing(12)
         vbox.addWidget(search_btn, alignment=Qt.AlignmentFlag.AlignHCenter)
-        vbox.addStretch()
+        vbox.addStretch(3)
         vbox.addWidget(exit_btn, alignment=Qt.AlignmentFlag.AlignRight)
 
         browse_btn.clicked.connect(self.browse_folder)
         search_btn.clicked.connect(self.search_images_with_tag)
         exit_btn.clicked.connect(self.close)
-        add_shortcuts(browse_btn, "O")
-        add_shortcuts(search_btn, "Ctrl+F")
         add_shortcuts(exit_btn, "Ctrl+Q")
 
         self.view = None
