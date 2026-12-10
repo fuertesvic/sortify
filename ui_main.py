@@ -65,7 +65,11 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         self.setWindowTitle("SortiFy")
         self.setWindowIcon(QIcon(os.path.join(ASSETS_DIR, "icon_for_window.jpg")))
 
-        # Center the window on the screen under the mouse (fits it to that screen's usable area)
+        # Where and how big it was when last closed (Qt moves it back onto a screen if that one is gone)
+        geometry = QSettings("Sortify", "Sortify").value("window_geometry")
+        if geometry is not None and self.restoreGeometry(geometry):
+            return
+        # First time: center the window on the screen under the mouse (fits it to that screen's usable area)
         screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
         area = screen.availableGeometry()
         self.resize(min(1100, int(area.width() * 0.9)), min(700, int(area.height() * 0.9)))
@@ -75,7 +79,8 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
 
     def closeEvent(self, event):
         """Stops any background job before closing. Waits for the file being written,
-        so an image is never left half-saved."""
+        so an image is never left half-saved. Remembers where the window was and how big."""
+        QSettings("Sortify", "Sortify").setValue("window_geometry", self.saveGeometry())
         self.cancel_job()
         for job in self.running:
             job.cancel()
