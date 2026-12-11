@@ -3,3 +3,7 @@ __pycache__/
 *.pyc
 assets/*
 dataset/
+# Packaging output (build.ps1)
+build/
+dist/
+*.spec

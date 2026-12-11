@@ -1,9 +1,17 @@
 import sys
-from PyQt6.QtCore import QLibraryInfo, QTranslator
-from PyQt6.QtWidgets import QApplication
-from ui_main import MainWindow
+
+import external_viewer
 
 if __name__ == '__main__':
+
+    # Packaged app only: SortiFy.exe starts itself as the image viewer helper (see external_viewer)
+    if len(sys.argv) == 3 and sys.argv[1] == external_viewer.HELPER_FLAG:
+        external_viewer.run_helper(sys.argv[2])
+        sys.exit()
+
+    from PyQt6.QtCore import QLibraryInfo, QTranslator
+    from PyQt6.QtWidgets import QApplication
+    from ui_main import MainWindow
 
     # Create app - Needed to set widgets on top
     app = QApplication([])
@@ -16,12 +24,7 @@ if __name__ == '__main__':
 
     # Main Window
     window = MainWindow()
-    window.show() 
-    
+    window.show()
+
     # Start and handle the event loop
     sys.exit(app.exec())
-
-   
-    
-
-

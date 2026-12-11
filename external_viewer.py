@@ -2,8 +2,10 @@
 # On Windows it also hands the viewer the other images in the folder, so viewers
 # like Photos can step through them with their arrows. Photos only uses that list
 # when the process that opened the image is no longer running, so SortiFy doesn't
-# open it itself: it runs this file as a short-lived helper that opens the image
-# and exits. Elsewhere, or if the helper can't be started, the file is opened on its own.
+# open it itself: it starts a short-lived helper that opens the image and exits.
+# From source the helper is this file; in the packaged app (SortiFy.exe) it is the exe
+# itself with HELPER_FLAG, which main.py hands to run_helper.
+# Elsewhere, or if the helper can't be started, the file is opened on its own.
 import asyncio
 import os
 import subprocess
@@ -23,6 +25,7 @@ except ImportError:  # Not Windows, or the winrt packages aren't installed
 
 NEIGHBOR_TYPES = [".png", ".jpg", ".jpeg"]  # Files the viewer's arrows step through
 OPEN_COOLDOWN = 2.0  # Seconds after an open during which further opens are ignored
+HELPER_FLAG = "--open-image"  # SortiFy.exe --open-image <image path>: run as the helper
 
 _last_open = 0.0     # time.monotonic() of the last open
 _helper = None       # The last helper process started
@@ -40,12 +43,23 @@ def open_image(path):
     _last_open = time.monotonic()
     if Launcher is not None:
         try:
-            _helper = subprocess.Popen([sys.executable, os.path.abspath(__file__), os.path.abspath(path)],
+            _helper = subprocess.Popen(helper_command(os.path.abspath(path)),
                                        creationflags=subprocess.CREATE_NO_WINDOW)
             return True
         except OSError:  # The helper couldn't be started: open the file alone instead
             traceback.print_exc()  # A failed launch should never be silent
     return QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+
+def helper_command(path):
+    if getattr(sys, "frozen", False):  # Packaged by PyInstaller: there is no python nor .py file
+        return [sys.executable, HELPER_FLAG, path]
+    return [sys.executable, os.path.abspath(__file__), path]
+
+
+def run_helper(path):
+    """The helper's whole job: open path with its neighbours, then exit."""
+    asyncio.run(_launch_with_neighbors(path))
 
 
 async def _launch_with_neighbors(path):
@@ -58,4 +72,4 @@ async def _launch_with_neighbors(path):
 
 
 if __name__ == "__main__":  # The helper: python external_viewer.py <image path>
-    asyncio.run(_launch_with_neighbors(sys.argv[1]))
+    run_helper(sys.argv[1])

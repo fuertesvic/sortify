@@ -82,6 +82,20 @@ Folder / search view:
 
   
 
+# Packaging the app for testers (Windows)
+
+To let someone run SortiFy without installing Python, build a folder with `SortiFy.exe` in it:
+
+	pip install -r requirements.txt pyinstaller
+	powershell -ExecutionPolicy Bypass -File build.ps1
+
+This writes `dist\SortiFy\` and zips it as `dist\SortiFy.zip` (about 45 MB). Send the zip: the tester unzips it anywhere and double-clicks `SortiFy.exe`.
+
+- The exe isn't signed, so the first time Windows shows *"Windows protected your PC"*: click *More info* → *Run anyway*.
+- Keep the whole folder together: `SortiFy.exe` needs the `_internal` folder next to it.
+- Each tester gets their own tag cache (`%LOCALAPPDATA%\Sortify`), recent folders and window position.
+- The sample images aren't included: send some from `dataset/` separately if needed.
+
 # Development Log
 some tasks for the future me:   
  
