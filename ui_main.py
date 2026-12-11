@@ -4,7 +4,7 @@ import os
 from functools import partial
 
 from PyQt6.QtCore import QDir, QSettings, QSize, Qt
-from PyQt6.QtGui import QCursor, QGuiApplication, QIcon, QKeySequence, QShortcut
+from PyQt6.QtGui import QColor, QCursor, QGuiApplication, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QApplication,
                              QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
                              QMessageBox, QProgressBar, QPushButton, QSizePolicy, QTableView,
@@ -23,6 +23,7 @@ ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 RESIZE_PRECISION = 500  # Rows measured when fitting the columns to their contents
 COLUMN_MARGIN = 12      # Pixels added to each fitted column (see fit_columns)
 MAX_RECENT_FOLDERS = 10
+SELECTION_SHARE = 0.45  # How much of the accent colour the selected rows show (see soft_selection_style)
 READING_TEXT = "Llegint imatges..."
 
 
@@ -45,6 +46,17 @@ def add_shortcuts(button, *keys):
     for key in keys:
         QShortcut(QKeySequence(key), button, button.animateClick)
         show_key(button, key)
+
+
+def soft_selection_style(palette, share=SELECTION_SHARE):
+    """A calmer selection than Windows 11's bright accent: the accent mixed with the table's background.
+    As a style sheet, because the Windows 11 style ignores the palette's selection colour.
+    outline: 0 drops the frame style sheets add around the current cell."""
+    accent, base = palette.highlight().color(), palette.base().color()
+    soft = QColor(*(round(a * share + b * (1 - share)) for a, b in zip(accent.getRgb()[:3], base.getRgb()[:3])))
+    text = "white" if soft.lightness() < 128 else "black"
+    return (f"QTableView {{ outline: 0; }} "
+            f"QTableView::item:selected {{ background-color: {soft.name()}; color: {text}; }}")
 
 
 def menu_button(icon, title, description, key):
@@ -394,6 +406,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         self.view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)  # Multiple selection
         self.view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)  # Select whole rows
         self.view.setAlternatingRowColors(True)  # Easier to follow a row across a long table
+        self.view.setStyleSheet(soft_selection_style(self.view.palette()))
         self.view.setItemDelegateForColumn(TAGS_COLUMN, TagChipDelegate(self.view))  # Tags as coloured chips
         header = self.view.horizontalHeader()
         # Columns are fitted on demand (fit_columns), not on every change: ResizeToContents
