@@ -5,6 +5,10 @@
 Desktop app used to manage, sort and classify locally stored images.
 It works with PNG and JPG images. Tags are stored in the image's own metadata: a `keywords` text chunk for PNG ([PngInfo](https://pillow.readthedocs.io/en/stable/_modules/PIL/PngImagePlugin.html) from Pillow) and the EXIF `UserComment` field for JPG (`piexif`).
 
+## Download (Windows)
+
+Get the latest version from the [Releases page](https://github.com/fuertesvic/sortify/releases): download `SortiFy.zip` under *Assets*, unzip it anywhere and double-click `SortiFy.exe`. No Python needed. The first time, Windows may warn that the app isn't signed: click *More info* → *Run anyway*.
+
 It has a GUI which allows the user to:  
 
 ·Navigate a folder and view metadata tags  
@@ -95,6 +99,8 @@ This writes `dist\SortiFy\` and zips it as `dist\SortiFy.zip` (about 45 MB). Sen
 - Keep the whole folder together: `SortiFy.exe` needs the `_internal` folder next to it.
 - Each tester gets their own tag cache (`%LOCALAPPDATA%\Sortify`), recent folders and window position.
 - The sample images aren't included: send some from `dataset/` separately if needed.
+
+New versions are published on the [Releases page](https://github.com/fuertesvic/sortify/releases) with the zip attached (`gh release create vX.Y.Z dist\SortiFy.zip --prerelease`).
 
 # Development Log
 some tasks for the future me:   
