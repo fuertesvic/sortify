@@ -86,6 +86,13 @@ Folder / search view:
 
   
 
+# Running the tests
+
+	pip install -r requirements-dev.txt
+	python -m pytest
+
+About 70 tests check reading and writing tags in PNG and JPG files, searching, scanning folders and the tag cache, and what the image list shows. They take a few seconds, open no windows, and never touch your real data: they work on copies of the sample images, with a temporary tag cache and temporary settings (and fail if SortiFy's real settings change).
+
 # Packaging the app for testers (Windows)
 
 To let someone run SortiFy without installing Python, build a folder with `SortiFy.exe` in it:

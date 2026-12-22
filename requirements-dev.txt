@@ -1,0 +1,6 @@
+# For development only (not needed to run SortiFy): pip install -r requirements-dev.txt
+-r requirements.txt
+pytest
+pytest-qt
+pyinstaller
+pytest-timeout

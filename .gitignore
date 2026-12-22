@@ -1,4 +1,8 @@
 *test*
+# ...except the test suite (python -m pytest)
+!tests/
+!tests/**
+!pytest.ini
 __pycache__/
 *.pyc
 assets/*
