@@ -7,11 +7,11 @@
 # itself with HELPER_FLAG, which main.py hands to run_helper.
 # Elsewhere, or if the helper can't be started, the file is opened on its own.
 import asyncio
+import logging
 import os
 import subprocess
 import sys
 import time
-import traceback
 
 from PyQt6.QtCore import QUrl
 from PyQt6.QtGui import QDesktopServices
@@ -47,7 +47,7 @@ def open_image(path):
                                        creationflags=subprocess.CREATE_NO_WINDOW)
             return True
         except OSError:  # The helper couldn't be started: open the file alone instead
-            traceback.print_exc()  # A failed launch should never be silent
+            logging.getLogger("sortify").exception("Couldn't start the image viewer helper")  # Never silent
     return QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
 

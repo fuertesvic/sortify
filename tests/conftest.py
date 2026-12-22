@@ -1,5 +1,5 @@
 """Shared setup for every test. Tests never touch the user's real data:
-- the tag cache is a temporary database (set before the app's modules are imported),
+- the tag cache and the error log are temporary files (set before the app's modules are imported),
 - QSettings (recent folders, window position) is a temporary file, and the real registry key
   is compared before and after the whole run,
 - images are copies in a temporary folder,
@@ -12,7 +12,9 @@ import sys
 import tempfile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ["SORTIFY_CACHE_DB"] = os.path.join(tempfile.mkdtemp(prefix="sortify-tests-"), "cache.db")
+_SCRATCH = tempfile.mkdtemp(prefix="sortify-tests-")
+os.environ["SORTIFY_CACHE_DB"] = os.path.join(_SCRATCH, "cache.db")
+os.environ["SORTIFY_LOG"] = os.path.join(_SCRATCH, "sortify.log")
 
 import pytest  # noqa: E402
 from PIL import Image  # noqa: E402

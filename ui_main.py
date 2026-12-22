@@ -3,8 +3,8 @@ import json
 import os
 from functools import partial
 
-from PyQt6.QtCore import QDir, QSettings, QSize, Qt
-from PyQt6.QtGui import QColor, QCursor, QGuiApplication, QIcon, QKeySequence, QShortcut
+from PyQt6.QtCore import QDir, QSettings, QSize, Qt, QUrl, pyqtSignal
+from PyQt6.QtGui import QColor, QCursor, QDesktopServices, QGuiApplication, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QApplication,
                              QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
                              QMessageBox, QProgressBar, QPushButton, QSizePolicy, QTableView,
@@ -14,9 +14,11 @@ from dialog_window import (DialogWindow, FolderBrowser, FolderDialog, SearchDial
                            TagSelectionDialog, breakable)
 from image_tree_model import FOLDER_COLUMN, TAGS_COLUMN, ImageTreeModel
 import cache
+import error_log
 import external_viewer
 from metadata_manager import add_tags, parse_tags, remove_tags, replace_tags
 from tag_chips import TagChipDelegate
+from version import VERSION
 from workers import EditJob, ScanJob, TagSearch
 
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
@@ -98,8 +100,14 @@ def menu_button(icon, title, description, key):
 
 
 class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
+    # Emitted by error_log after an unexpected error, from whichever thread it happened in:
+    # Qt delivers it to the window's own thread, where the message can be shown
+    unexpected_error = pyqtSignal()
+
     def __init__(self):
         super().__init__()
+        self.unexpected_error.connect(self.show_unexpected_error)
+        error_log.on_error = self.unexpected_error.emit
         self.image_tree = ImageTreeModel()
         self.image_tree.tags_edited.connect(self.on_tags_edited)
         self.hint_label = None  # The folder view's hint bar (None on the main menu)
@@ -110,6 +118,21 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         cache.prepare()  # Create/repair the tag cache before any background job uses it
         self.set_window_settings()
         self.init_UI()
+
+    def show_unexpected_error(self):
+        """Tells the user something went wrong (error_log has written the details) and where the log is,
+        instead of PyQt6's default: closing the whole app without a word."""
+        text = ("S'ha produït un error inesperat. SortiFy pot continuar, però és possible "
+                "que l'última acció no s'hagi completat.")
+        if error_log.path:
+            text += ("\n\nSi us plau, envieu aquest fitxer a qui us ha passat l'aplicació:\n"
+                     + breakable(QDir.toNativeSeparators(error_log.path)))  # Wraps at folder separators
+        box = QMessageBox(QMessageBox.Icon.Warning, "SortiFy", text, parent=self)
+        folder_button = box.addButton("Obre la carpeta", QMessageBox.ButtonRole.ActionRole) if error_log.path else None
+        box.addButton(QMessageBox.StandardButton.Ok)
+        box.exec()
+        if folder_button is not None and box.clickedButton() is folder_button:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(error_log.path)))
 
     def set_window_settings(self):
         """Sets the main window geometry, title and icon"""
@@ -171,7 +194,13 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         vbox.addSpacing(12)
         vbox.addWidget(search_btn, alignment=Qt.AlignmentFlag.AlignHCenter)
         vbox.addStretch(3)
-        vbox.addWidget(exit_btn, alignment=Qt.AlignmentFlag.AlignRight)
+        bottom_row = QHBoxLayout()
+        version_label = QLabel(f"Versió {VERSION}")
+        version_label.setStyleSheet("color: gray; font-size: 9pt;")
+        bottom_row.addWidget(version_label)
+        bottom_row.addStretch()
+        bottom_row.addWidget(exit_btn)
+        vbox.addLayout(bottom_row)
 
         browse_btn.clicked.connect(self.browse_folder)
         search_btn.clicked.connect(self.search_images_with_tag)

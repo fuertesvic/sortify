@@ -106,6 +106,7 @@ This writes `dist\SortiFy\` and zips it as `dist\SortiFy.zip` (about 45 MB). Sen
 - Keep the whole folder together: `SortiFy.exe` needs the `_internal` folder next to it.
 - Each tester gets their own tag cache (`%LOCALAPPDATA%\Sortify`), recent folders and window position.
 - The sample images aren't included: send some from `dataset/` separately if needed.
+- If something goes wrong, SortiFy says so and writes the details to `%LOCALAPPDATA%\Sortify\sortify.log`: ask the tester to send that file. Each session in it starts with the version (shown on the main menu, set in `version.py`: change it before building a new release).
 
 New versions are published on the [Releases page](https://github.com/fuertesvic/sortify/releases) with the zip attached (`gh release create vX.Y.Z dist\SortiFy.zip --prerelease`).
 
