@@ -5,10 +5,10 @@ import sys
 from PyQt6.QtCore import QCollator, QDir, QPointF, QRectF, Qt
 from PyQt6.QtGui import QAction, QFont, QIcon, QKeySequence, QPainter, QPalette, QPen, QPixmap, QShortcut
 from PyQt6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
-                             QLineEdit, QListWidget, QPushButton, QRadioButton, QVBoxLayout)
+                             QLineEdit, QListWidget, QListWidgetItem, QPushButton, QRadioButton, QVBoxLayout)
 
 from cache import folder_key
-from workers import is_hidden
+from workers import UNTAGGED_FOLDER, is_hidden
 
 
 def breakable(path):
@@ -383,3 +383,81 @@ class TagSelectionDialog(QDialog):
 
     def get_selected(self):
         return [cb.text() for cb in self.checkboxes if cb.isChecked()]
+
+
+class TagFoldersDialog(QDialog):
+    """Asks which tags get a folder (all ticked to start with), whether untagged images get one,
+    and where the folders go. pick_folder(start) asks for another destination ("" if cancelled)."""
+
+    def __init__(self, tags, has_untagged, destination, pick_folder, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Crea carpetes per etiqueta")
+        self.resize(520, 460)
+        self.destination = destination
+        self.pick_folder = pick_folder
+        self.has_untagged = has_untagged
+
+        intro = QLabel("Crea una carpeta per a cada etiqueta i hi copia les imatges seleccionades que la tenen. "
+                       "Una imatge amb diverses etiquetes es copia a cada carpeta. "
+                       "Les imatges originals no es modifiquen.", self)
+        intro.setWordWrap(True)
+        self.list = QListWidget(self)  # Space ticks or unticks the highlighted tag
+        collator = QCollator()
+        collator.setNumericMode(True)  # tag2 before tag10
+        collator.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        for tag in sorted(tags, key=collator.sortKey):
+            item = QListWidgetItem(tag, self.list)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked)
+        self.list.setCurrentRow(0)
+        self.list.itemChanged.connect(self.update_copy_button)
+        self.untagged = QCheckBox(f"Copia també les imatges sense etiquetes a «{UNTAGGED_FOLDER}»", self)
+        self.untagged.setVisible(has_untagged)
+        self.untagged.toggled.connect(self.update_copy_button)
+
+        self.destination_label = QLabel(self)
+        self.destination_label.setWordWrap(True)
+        self.destination_label.setTextFormat(Qt.TextFormat.PlainText)
+        change_button = QPushButton("Canvia…", self)
+        change_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        change_button.clicked.connect(self.change_destination)
+        destination_row = QHBoxLayout()
+        destination_row.addWidget(self.destination_label, stretch=1)
+        destination_row.addWidget(change_button)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.copy_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self.copy_button.setText("Copia")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(intro)
+        layout.addWidget(QLabel("Etiquetes (Espai marca o desmarca):", self))
+        layout.addWidget(self.list)
+        layout.addWidget(self.untagged)
+        layout.addLayout(destination_row)
+        layout.addWidget(buttons)
+        self.show_destination()
+        self.update_copy_button()
+        self.list.setFocus()
+
+    def chosen_tags(self):
+        return [self.list.item(row).text() for row in range(self.list.count())
+                if self.list.item(row).checkState() == Qt.CheckState.Checked]
+
+    def include_untagged(self):
+        return self.has_untagged and self.untagged.isChecked()  # Not isVisible(): false once the dialog closes
+
+    def show_destination(self):
+        self.destination_label.setText("Carpeta de destinació: " + breakable(QDir.toNativeSeparators(self.destination)))
+
+    def change_destination(self):
+        folder = self.pick_folder(self.destination)
+        if folder:
+            self.destination = folder
+            self.show_destination()
+
+    def update_copy_button(self):
+        """Copy only when there is something to copy."""
+        self.copy_button.setEnabled(bool(self.chosen_tags()) or self.include_untagged())

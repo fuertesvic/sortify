@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QApplicat
                              QToolBar, QToolButton, QVBoxLayout, QWidget)
 
 from dialog_window import (DialogWindow, FolderBrowser, FolderDialog, SearchDialog, SearchFoldersDialog,
-                           TagSelectionDialog, breakable)
+                           TagFoldersDialog, TagSelectionDialog, breakable)
 from image_tree_model import FOLDER_COLUMN, TAGS_COLUMN, ImageTreeModel
 import cache
 import error_log
@@ -19,12 +19,13 @@ import external_viewer
 from metadata_manager import add_tags, parse_tags, remove_tags, replace_tags
 from tag_chips import TagChipDelegate
 from version import VERSION
-from workers import EditJob, ScanJob, TagSearch
+from workers import EditJob, FolderJob, ScanJob, TagSearch
 
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 RESIZE_PRECISION = 500  # Rows measured when fitting the columns to their contents
 COLUMN_MARGIN = 12      # Pixels added to each fitted column (see fit_columns)
 MAX_RECENT_FOLDERS = 10
+TAG_FOLDERS_NAME = "Per etiquetes"  # Where "Crea carpetes" puts the folders by default, inside the current folder
 SELECTION_SHARE = 0.45  # How much of the accent colour the selected rows show (see soft_selection_style)
 READING_TEXT = "Llegint imatges..."
 
@@ -352,7 +353,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
             editor = QApplication.focusWidget()
             self.view.closeEditor(editor, QAbstractItemDelegate.EndEditHint.RevertModelCache)
             self.view.setFocus()
-        elif isinstance(self.job, EditJob):
+        elif isinstance(self.job, (EditJob, FolderJob)):
             self.cancel_from_button()
         else:
             self.init_UI()
@@ -513,6 +514,9 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
             make_button(QIcon.ThemeIcon.EditDelete, "Esborra-les totes",
                         "Esborra totes les etiquetes de les imatges seleccionades",
                         self.remove_tags_of_selected, "Delete"),
+            make_button(QIcon.ThemeIcon.FolderNew, "Crea carpetes",
+                        "Copia les imatges seleccionades a una carpeta per a cada etiqueta",
+                        self.create_tag_folders, "C"),
         ]
         show_key(self.edit_buttons[0], "T")  # See on_tag_key
         toolbar.addSeparator()
@@ -727,3 +731,46 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
             f"Està segur que vol esborrar totes les etiquetes de {len(rows)} imatge(s)?")
         if answer == QMessageBox.StandardButton.Yes:
             self.apply_to_rows(rows, remove_tags)
+
+    # --- Folders by tag --------------------------------------------------------------
+    def create_tag_folders(self):
+        """Copies the selected images into one folder per tag (see FolderJob), after asking
+        which tags and where. The originals aren't changed."""
+        rows = self.require_selection()
+        if not rows:
+            return
+        images = [(self.image_tree.path(row), self.image_tree.tags(row)) for row in rows]
+        tags = {}  # Lowercase -> first spelling: "Fire" and "fire" share a folder
+        for _, image_tags in images:
+            for tag in image_tags:
+                tags.setdefault(tag.lower(), tag)
+        if not tags:
+            QMessageBox.information(self, "SortiFy", "Les imatges seleccionades no tenen etiquetes.")
+            return
+        destination = os.path.join(self.image_tree.folders[0], TAG_FOLDERS_NAME)
+        dialog = TagFoldersDialog(list(tags.values()), any(not t for _, t in images), destination,
+                                  self.pick_folder, self)
+        if dialog.exec() != TagFoldersDialog.DialogCode.Accepted:
+            return
+        job = FolderJob(images, dialog.chosen_tags(), os.path.abspath(dialog.destination), dialog.include_untagged())
+        self.start_job(job, "edit", "Copiant imatges...", partial(self.finish_tag_folders, job))
+
+    def finish_tag_folders(self, job):
+        folders = "1 carpeta" if len(job.folders) == 1 else f"{len(job.folders)} carpetes"
+        copies = "1 còpia" if job.copied == 1 else f"{job.copied} còpies"
+        if job.is_cancelled():
+            text = f"Còpia cancel·lada: s'han fet {copies} de {len(job.copies)}."
+        else:
+            text = f"S'han fet {copies} en {folders}."
+        if job.already_there:
+            text += f"\n{job.already_there} ja hi eren (d'una còpia anterior) i no s'han tornat a copiar."
+        if job.failed:
+            text += "\n\nNo s'han pogut copiar:\n" + "\n".join(job.failed)
+        text += "\n\nCarpeta: " + breakable(QDir.toNativeSeparators(job.destination))
+        box = QMessageBox(QMessageBox.Icon.Warning if job.failed else QMessageBox.Icon.Information,
+                          "SortiFy", text, parent=self)
+        open_button = box.addButton("Obre la carpeta", QMessageBox.ButtonRole.ActionRole) if job.folders else None
+        box.addButton(QMessageBox.StandardButton.Ok)
+        box.exec()
+        if open_button is not None and box.clickedButton() is open_button:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(job.destination))

@@ -3,8 +3,10 @@
 # results go back to the main thread through signals, which Qt queues automatically.
 # A job stops between files when cancelled, never in the middle of a write.
 # Each job opens its own connection to the tag cache (cache.py) for its thread.
+import filecmp
 import os
 import re
+import shutil
 import sqlite3
 import stat
 import threading
@@ -247,4 +249,79 @@ class EditJob(Job):
                 # If this fails, the cache still has the old size/mtime, so the next scan rereads the file
                 self.cached(TagCache.update_tags, path, tags, stat.st_size, stat.st_mtime_ns)
                 self.item_done.emit(path, tags, stat.st_size, stat.st_mtime)
+            self.progress.emit(count, total)
+
+
+# --- Folders by tag ------------------------------------------------------------------------
+UNTAGGED_FOLDER = "Sense etiqueta"
+INVALID_NAME_CHARACTERS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{n}" for n in range(1, 10)), *(f"LPT{n}" for n in range(1, 10))}
+
+
+def folder_name(tag):
+    """A folder name Windows accepts for a tag: "a/b" -> "a_b", "CON" -> "_CON", "etc." -> "etc"."""
+    name = INVALID_NAME_CHARACTERS.sub("_", tag).strip().rstrip(". ")
+    if name.split(".")[0].strip().upper() in RESERVED_NAMES:
+        name = "_" + name
+    return name or "_"
+
+
+def copy_target(folder, name, source):
+    """Where to copy source as folder/name without overwriting anything: (path, already_there).
+    A file with the same name and the same contents means it was copied before: (its path, True).
+    A different one gets a free name instead: "1 (2).png", "1 (3).png"..."""
+    stem, extension = os.path.splitext(name)
+    target, number = os.path.join(folder, name), 2
+    while os.path.exists(target):
+        if os.path.isfile(target) and filecmp.cmp(target, source, shallow=False):
+            return target, True
+        target, number = os.path.join(folder, f"{stem} ({number}){extension}"), number + 1
+    return target, False
+
+
+class FolderJob(Job):
+    """Copies images into one folder per tag, inside destination: an image with two of the chosen
+    tags goes into both folders. The originals aren't changed. Tags that differ only in case share
+    a folder (Windows doesn't tell "Fire" and "fire" apart). With untagged=True, images without
+    tags go into UNTAGGED_FOLDER. images: [(path, tags)]. Never overwrites a file."""
+
+    def __init__(self, images, tags, destination, untagged=False):
+        super().__init__()
+        self.destination = destination
+        folders = {}  # Lowercase tag -> folder name, from the first spelling chosen
+        for tag in tags:
+            folders.setdefault(tag.lower(), folder_name(tag))
+        self.copies = []  # (source, folder name): what to do, in order
+        for path, image_tags in images:
+            if image_tags:
+                names = []
+                for tag in image_tags:
+                    name = folders.get(tag.lower())
+                    if name and name.lower() not in (n.lower() for n in names):
+                        names.append(name)
+            else:
+                names = [UNTAGGED_FOLDER] if untagged else []
+            self.copies += [(path, name) for name in names]
+        self.copied = 0         # Files written
+        self.already_there = 0  # Identical files found in place (copied before)
+        self.folders = set()    # Folder names that received an image
+        self.failed = []        # "name: error"
+
+    def work(self):
+        total = len(self.copies)
+        for count, (source, name) in enumerate(self.copies, 1):
+            if self.is_cancelled():
+                break
+            folder = os.path.join(self.destination, name)
+            try:
+                os.makedirs(folder, exist_ok=True)
+                target, already_there = copy_target(folder, os.path.basename(source), source)
+                if already_there:
+                    self.already_there += 1
+                else:
+                    shutil.copy2(source, target)  # Keeps the file's dates
+                    self.copied += 1
+                self.folders.add(name)
+            except OSError as e:
+                self.failed.append(f"{os.path.basename(source)} → {name}: {e.strerror or e}")
             self.progress.emit(count, total)

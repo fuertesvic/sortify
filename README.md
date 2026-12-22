@@ -17,6 +17,7 @@ It has a GUI which allows the user to:
 ·Remove a specific tag from a single image  
 ·Remove all tags from the selected image(s)  
 ·Search in one or more folders (optionally with their subfolders) for image(s) containing all, or any, of one or more specific tags.  
+·Copy the selected images into one folder per tag (e.g. `Per etiquetes\fire`, `Per etiquetes\water`), leaving the originals as they are.  
 
 The user can define tags and add then to img metadata and then perform actions such as searching all images with a specific tag.  
 
@@ -81,6 +82,7 @@ Folder / search view:
 | `T` | One image selected: edit its tags inline. Several: add a tag to all of them |
 | `Backspace` | Remove one or more tags from a single image |
 | `Delete` | Remove all tags from the selected images |
+| `C` | Copy the selected images into one folder per tag (the originals aren't changed) |
 | `F5` | Refresh |
 | `Esc` | Back to the main menu. While editing tags inline: cancel without saving. While tags are being saved: cancel the save |
 
@@ -124,7 +126,7 @@ some tasks for the future me:
 - [x] Allow searching for images with any of several tags (done - 7th dec '26)
 - [x] Allow to the user to search within multiple folders at once (done - 7th dec '26)
 - [x] Include subfolders in the search (done - 7th dec '26)   
-- [ ] Allow to create folders based on tags
+- [x] Allow to create folders based on tags: copies, one folder per tag (done - 22nd dec '26)
 - [ ] Make it compatible for other devices
 - [ ] Show thumbnails, or a preview of the selected image next to the list
 - [ ] Sort the list by clicking a column header (name in number order: 2 before 10)
