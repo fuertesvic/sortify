@@ -1,6 +1,7 @@
 # Logic regarding the GUI and user interactions
 import json
 import os
+import sqlite3
 from functools import partial
 
 from PyQt6.QtCore import QDir, QSettings, QSize, Qt, QUrl, pyqtSignal
@@ -221,7 +222,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
     def search_images_with_tag(self):
         """Asks for one or more tags and one or more folders, then shows only the images that have
         all of them, or any of them if the user says so."""
-        dialog = SearchDialog(self)
+        dialog = SearchDialog(self, self.known_tags())
         if dialog.exec() != SearchDialog.DialogCode.Accepted:
             return
         tags = parse_tags(dialog.get_user_input())
@@ -324,7 +325,7 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         settings.setValue("sort_order", order.value)
 
     def ask_tag(self, title, text):
-        dialog = DialogWindow(title, text, self)
+        dialog = DialogWindow(title, text, self, self.known_tags())
         if dialog.exec() == DialogWindow.DialogCode.Accepted:
             return dialog.get_user_input()
         return ""
@@ -455,7 +456,9 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         self.view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)  # Select whole rows
         self.view.setAlternatingRowColors(True)  # Easier to follow a row across a long table
         self.view.setStyleSheet(soft_selection_style(self.view.palette()))
-        self.view.setItemDelegateForColumn(TAGS_COLUMN, TagChipDelegate(self.view))  # Tags as coloured chips
+        self.editor_hint = ""  # The inline editor's near-duplicate warning, shown in the hint bar
+        # Tags as coloured chips; its inline editor suggests the tags in use
+        self.view.setItemDelegateForColumn(TAGS_COLUMN, TagChipDelegate(self.view, self.known_tags, self.show_editor_hint))
         header = self.view.horizontalHeader()
         # Columns are fitted on demand (fit_columns), not on every change: ResizeToContents
         # would measure every row each time a batch of rows arrives
@@ -601,7 +604,34 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         if self.hint_label is None:
             return
         editing = isinstance(new, QLineEdit) and self.view.isAncestorOf(new)
-        self.hint_label.setText(HINT_EDITING if editing else HINT_BROWSING)
+        self.hint_label.setText(HINT_EDITING + (" · " + self.editor_hint if self.editor_hint else "")
+                                if editing else HINT_BROWSING)
+
+    def show_editor_hint(self, text):
+        self.editor_hint = text
+        if self.hint_label is not None and self.view.state() == QAbstractItemView.State.EditingState:
+            self.hint_label.setText(HINT_EDITING + (" · " + text if text else ""))
+
+    def known_tags(self):
+        """Every tag in use, for suggestions: {lowercase tag: (spelling, images)}. From the tag cache,
+        which knows every folder scanned; from the list on screen if the cache can't be read."""
+        known = {}
+        db = cache.open_cache()
+        if db is not None:
+            try:
+                known = db.all_tags()
+            except sqlite3.Error:
+                pass
+            finally:
+                db.close()
+        on_screen = {}
+        for item in self.image_tree.images:
+            for tag in item["tags"]:
+                spelling, count = on_screen.get(tag.lower(), (tag, 0))
+                on_screen[tag.lower()] = (spelling, count + 1)
+        for key, value in on_screen.items():
+            known.setdefault(key, value)  # The cache's count covers every folder: keep it when it has one
+        return known
 
     def update_header(self, cancelled=False):
         folders = [breakable(QDir.toNativeSeparators(folder)) for folder in self.image_tree.folders]

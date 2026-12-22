@@ -6,6 +6,8 @@ from PyQt6.QtCore import QPersistentModelIndex, QRectF, Qt
 from PyQt6.QtGui import QColor, QFontMetrics, QPainter
 from PyQt6.QtWidgets import QApplication, QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
+from tag_completer import TagLineEdit
+
 CHIP_PADDING = 7  # Space between a chip's text and its sides
 CHIP_GAP = 4      # Space between two chips
 CELL_MARGIN = 4   # Space between the chips and the cell's edges
@@ -22,16 +24,24 @@ def tag_colour(tag, dark):
 class TagChipDelegate(QStyledItemDelegate):
     """For the tags column only (setItemDelegateForColumn). Its editor is the default one."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, known_tags=None, on_hint=None):
         super().__init__(parent)
+        self.known_tags = known_tags  # Called when an editor opens: the tags to suggest
+        self.on_hint = on_hint        # Called with the editor's near-duplicate warning ("" for none)
         self.editing = None  # The cell whose inline editor is open: drawn without chips
 
     def createEditor(self, parent, option, index):
         self.editing = QPersistentModelIndex(index)
-        return super().createEditor(parent, option, index)
+        editor = TagLineEdit(self.known_tags() if self.known_tags else {}, parent)  # Suggests tags in use
+        editor.setFrame(False)
+        if self.on_hint:
+            editor.hint_changed.connect(self.on_hint)
+        return editor
 
     def destroyEditor(self, editor, index):
         self.editing = None
+        if self.on_hint:
+            self.on_hint("")
         super().destroyEditor(editor, index)
 
     def paint(self, painter, option, index):

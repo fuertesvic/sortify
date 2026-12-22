@@ -146,6 +146,16 @@ class TagCache:
             params.append(folder_key(folder))
         return self.conn.execute(query + " ORDER BY images.folder, images.name", params).fetchall()
 
+    def all_tags(self):
+        """Every tag of every image seen, for suggestions: {lowercase tag: (spelling, images)}.
+        The spelling is the one most images use ("fire" if 10 have fire and 1 has Fire)."""
+        spellings = {}
+        for (tags,) in self.conn.execute("SELECT tags FROM images WHERE tags != '[]'"):
+            for tag in json.loads(tags):
+                counts = spellings.setdefault(tag_key(tag), {})
+                counts[tag] = counts.get(tag, 0) + 1
+        return {key: (max(counts, key=counts.get), sum(counts.values())) for key, counts in spellings.items()}
+
     def _set_tag_rows(self, image_id, tags):
         self.conn.execute("DELETE FROM image_tags WHERE image_id = ?", (image_id,))
         self.conn.executemany("INSERT OR IGNORE INTO image_tags (image_id, tag) VALUES (?, ?)",

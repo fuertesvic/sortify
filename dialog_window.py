@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, 
                              QLineEdit, QListWidget, QListWidgetItem, QPushButton, QRadioButton, QVBoxLayout)
 
 from cache import folder_key
+from tag_completer import TagLineEdit
 from workers import UNTAGGED_FOLDER, is_hidden
 
 
@@ -20,13 +21,18 @@ class DialogWindow(QDialog):
     """Asks the user to type something (a tag). exec() returns Accepted/Rejected,
     get_user_input() returns the text."""
 
-    def __init__(self, title, text, parent=None):
+    def __init__(self, title, text, parent=None, known_tags=None):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.user_input = ""
 
-        self.line_edit = QLineEdit(self)
+        self.line_edit = TagLineEdit(known_tags, self)  # Suggests the tags already in use
         self.line_edit.setPlaceholderText("Etiqueta")
+        self.hint_label = QLabel(self)  # Near-duplicate warning, shown only when there is one
+        self.hint_label.setStyleSheet("color: gray; font-size: 9pt;")
+        self.hint_label.setWordWrap(True)
+        self.hint_label.hide()
+        self.line_edit.hint_changed.connect(self.show_hint)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.submit)
@@ -35,7 +41,12 @@ class DialogWindow(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel(text, self))
         layout.addWidget(self.line_edit)
+        layout.addWidget(self.hint_label)
         layout.addWidget(buttons)
+
+    def show_hint(self, text):
+        self.hint_label.setText(text)
+        self.hint_label.setVisible(bool(text))
 
     def submit(self):
         self.user_input = self.line_edit.text().strip()
@@ -72,8 +83,8 @@ class SearchDialog(DialogWindow):
     and whether the tags must be exactly those (exact). Up/Down switch between all and any, and Alt+W
     turns exact on and off (the icon in the text box), without leaving the text box."""
 
-    def __init__(self, parent=None):
-        super().__init__("Cerca", "Introdueixi una o més etiquetes, separades amb comes:", parent)
+    def __init__(self, parent=None, known_tags=None):
+        super().__init__("Cerca", "Introdueixi una o més etiquetes, separades amb comes:", parent, known_tags)
         self.all_button = QRadioButton("Imatges que les tinguin totes", self)
         self.any_button = QRadioButton("Imatges que en tinguin alguna", self)
         self.all_button.setChecked(True)
@@ -85,7 +96,7 @@ class SearchDialog(DialogWindow):
         self.show_exact()
         hint_label = QLabel("↑↓ canviar l'opció · Alt+W etiqueta exacta · Enter cercar · Esc cancel·la", self)
         hint_label.setStyleSheet("color: gray; font-size: 9pt;")
-        for position, widget in enumerate((self.all_button, self.any_button, hint_label), 2):
+        for position, widget in enumerate((self.all_button, self.any_button, hint_label), 3):
             self.layout().insertWidget(position, widget)  # Between the text box and the buttons
         for key, button in (("Up", self.all_button), ("Down", self.any_button)):
             QShortcut(QKeySequence(key), self.line_edit, button.click, context=Qt.ShortcutContext.WidgetShortcut)
