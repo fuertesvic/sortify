@@ -4,8 +4,10 @@
 # The files are read by a background ScanJob (workers.py), which feeds rows in via append_rows.
 # Only the main thread may call these methods.
 import os
+import re
+import unicodedata
 
-from PyQt6.QtCore import QAbstractTableModel, QDateTime, QDir, QLocale, QModelIndex, Qt, pyqtSignal
+from PyQt6.QtCore import QAbstractItemModel, QAbstractTableModel, QDateTime, QDir, QLocale, QModelIndex, Qt, pyqtSignal
 
 COLUMNS = ("Fitxer", "Carpeta", "Mida", "Darrera modificació", "Etiquetes")
 FOLDER_COLUMN = 1   # The window hides it when all the images are in one folder
@@ -24,6 +26,14 @@ def date_text(mtime, full=False):
     """03/12/2026 17:18, or "dijous, 3 de desembre de 2026, 17:18:00" with full."""
     pattern = "dddd, d MMMM 'de' yyyy, HH:mm:ss" if full else "dd/MM/yyyy HH:mm"
     return CATALAN.toString(QDateTime.fromMSecsSinceEpoch(round(mtime * 1000)), pattern)
+
+
+def natural_key(text):
+    """For sorting like Windows Explorer: numbers by their value ("2" before "10"), capitals and
+    small letters together, and accented letters next to plain ones ("é" with "e", not after "z")."""
+    plain = "".join(c for c in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(c))
+    parts = re.split(r"(\d+)", plain)  # Text, number, text, number...: always in the same places
+    return tuple(int(part) if index % 2 else part for index, part in enumerate(parts)), text
 
 
 def folder_names(folders):
@@ -47,6 +57,8 @@ class ImageTreeModel(QAbstractTableModel):
         self._folder_names = {}
         self.search = None      # The TagSearch the folders are filtered by, if any
         self._rows = {}         # path -> row, to find a row from a background job's result
+        self.sort_column = 0    # The list is kept in this order (sort() changes it); by name to start with
+        self.sort_order = Qt.SortOrder.AscendingOrder
 
     # --- Required Qt methods -------------------------------------------------
     def rowCount(self, parent=QModelIndex()):
@@ -119,7 +131,7 @@ class ImageTreeModel(QAbstractTableModel):
         self.endResetModel()
 
     def append_rows(self, batch):
-        """Adds a batch of rows read by a ScanJob at the end of the table."""
+        """Adds a batch of rows read by a ScanJob, then puts them in their place in the order."""
         if not batch:
             return
         first = len(self.images)
@@ -128,6 +140,39 @@ class ImageTreeModel(QAbstractTableModel):
         for row in range(first, len(self.images)):
             self._rows[self.path(row)] = row
         self.endInsertRows()
+        self.sort(self.sort_column, self.sort_order)
+
+    # --- Sorting -------------------------------------------------------------
+    def sort(self, column, order=Qt.SortOrder.AscendingOrder):
+        """Puts the rows in the order of column (the view calls it when a header is clicked).
+        Selection and current row follow their images. Edits don't re-sort: a row doesn't move away
+        while it is being worked on, until the next click or the next rows arriving."""
+        self.sort_column, self.sort_order = column, order
+        if len(self.images) < 2:
+            return
+        hint = QAbstractItemModel.LayoutChangeHint.VerticalSortHint
+        self.layoutAboutToBeChanged.emit([], hint)
+        old = self.images
+        order_of_rows = sorted(range(len(old)), key=lambda row: self.sort_key(old[row], column),
+                               reverse=order == Qt.SortOrder.DescendingOrder)
+        new_row = {old_row: row for row, old_row in enumerate(order_of_rows)}
+        self.images = [old[row] for row in order_of_rows]
+        self._rows = {self.path(row): row for row in range(len(self.images))}
+        moved = self.persistentIndexList()  # The selection, the current row...
+        self.changePersistentIndexList(moved, [self.index(new_row[index.row()], index.column()) for index in moved])
+        self.layoutChanged.emit([], hint)
+
+    def sort_key(self, item, column):
+        name = natural_key(item["name"])
+        if column == FOLDER_COLUMN:
+            return natural_key(self.folder_text(item)), name
+        if column == SIZE_COLUMN:
+            return item["size"], name
+        if column == DATE_COLUMN:
+            return item["mtime"], name
+        if column == TAGS_COLUMN:
+            return not item["tags"], natural_key(", ".join(item["tags"])), name  # Untagged after the rest
+        return name, natural_key(self.folder_text(item))  # Same name in two folders: by folder
 
     # --- Helpers -------------------------------------------------------------
     def folder_text(self, item):

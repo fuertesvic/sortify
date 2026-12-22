@@ -305,6 +305,24 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         # As JSON text, because QSettings doesn't give back lists of 0 or 1 items as lists
         QSettings("Sortify", "Sortify").setValue("recent_folders", json.dumps(folders[:MAX_RECENT_FOLDERS]))
 
+    def saved_sort(self):
+        """The column and direction the list was last sorted by (by name to start with).
+        By name instead if that was the folder and this list has no folder column."""
+        settings = QSettings("Sortify", "Sortify")
+        try:
+            column = int(settings.value("sort_column", 0))
+            order = Qt.SortOrder(int(settings.value("sort_order", Qt.SortOrder.AscendingOrder.value)))
+        except (TypeError, ValueError):
+            return 0, Qt.SortOrder.AscendingOrder  # Damaged setting: start again
+        if not 0 <= column < self.image_tree.columnCount() or self.view.isColumnHidden(column):
+            column = 0
+        return column, order
+
+    def save_sort(self, column, order):
+        settings = QSettings("Sortify", "Sortify")
+        settings.setValue("sort_column", column)
+        settings.setValue("sort_order", order.value)
+
     def ask_tag(self, title, text):
         dialog = DialogWindow(title, text, self)
         if dialog.exec() == DialogWindow.DialogCode.Accepted:
@@ -444,6 +462,11 @@ class MainWindow(QMainWindow):  # Main window inherits from QMainWindow from Qt
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setResizeContentsPrecision(RESIZE_PRECISION)
         header.setStretchLastSection(True)
+        column, order = self.saved_sort()
+        header.setSortIndicator(column, order)
+        self.view.setSortingEnabled(True)  # Clicking a header sorts by it (ImageTreeModel.sort), again reverses
+        header.sortIndicatorChanged.connect(self.save_sort)
+        header.sortIndicatorChanged.connect(lambda: self.view.scrollTo(self.view.currentIndex()))  # Don't lose your place
         self.view.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked)  # Only on the tags column (see flags)
         self.view.doubleClicked.connect(self.open_image)
         for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):  # Main and numpad Enter
